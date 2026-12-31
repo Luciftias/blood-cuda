@@ -1,0 +1,102 @@
+/// Texture objects: `cuTexObjectCreate`, `cuTexObjectDestroy`, `cuTexObjectGetResourceDesc`.
+///
+/// The C descriptor structs (`CUDA_RESOURCE_DESC` = 18 u64 words, `CUDA_TEXTURE_DESC` = 13 u64
+/// words on x86-64) are built as word arrays from the documented layouts in `cuda.h` 13.0.96
+/// (`CUDA_RESOURCE_DESC_v1`: `resType` in word 0, the 128-byte union in words 1..17, `flags` in
+/// word 17; `linear` = `devPtr @0`, `format @8`, `numChannels @12`, `sizeInBytes @16`).
+namespace cuda.texture;
+
+/// Words in a `CUDA_RESOURCE_DESC` (144 bytes).
+pub const RESOURCE_DESC_WORDS: u64 = 18u64;
+/// Words in a `CUDA_TEXTURE_DESC` (104 bytes).
+pub const TEXTURE_DESC_WORDS: u64 = 13u64;
+
+/// Resource description as read back from `cuTexObjectGetResourceDesc` / `cuSurfObjectGetResourceDesc`.
+@derive(Copy, Eq)
+pub struct ResourceDesc {
+    pub res_type: u32
+    /// For `LINEAR`: the device pointer; for `ARRAY`: the `CUarray`.
+    pub dev_ptr: u64
+    /// For `LINEAR`: `CUarray_format`.
+    pub format: u32
+    /// For `LINEAR`: channel count.
+    pub num_channels: u32
+    /// For `LINEAR`: byte size.
+    pub size_bytes: u64
+    pub flags: u32
+}
+
+/// `CUDA_RESOURCE_DESC` words for a linear device buffer (`CU_RESOURCE_TYPE_LINEAR`).
+pub fn linear_resource_desc(dev_ptr: cuda.memory.DevicePtr, format: u32, num_channels: u32,
+    size_bytes: u64) -> Vec<u64> {
+    let w: Vec<u64> = Vec.filled(RESOURCE_DESC_WORDS, 0u64)
+    w[0] = cuda.sys.CU_RESOURCE_TYPE_LINEAR.to_u64()
+    w[1] = dev_ptr.raw()
+    w[2] = format.to_u64() | (num_channels.to_u64() << 32u64)
+    w[3] = size_bytes
+    w
+}
+
+/// `CUDA_RESOURCE_DESC` words for an array resource (`CU_RESOURCE_TYPE_ARRAY`).
+pub fn array_resource_desc(array: cuda.array.DeviceArray) -> Vec<u64> {
+    let w: Vec<u64> = Vec.filled(RESOURCE_DESC_WORDS, 0u64)
+    w[0] = cuda.sys.CU_RESOURCE_TYPE_ARRAY.to_u64()
+    w[1] = array.raw()
+    w
+}
+
+/// Default `CUDA_TEXTURE_DESC` words: wrap addressing, point filtering, anisotropy 1, no flags.
+pub fn default_texture_desc() -> Vec<u64> {
+    let w: Vec<u64> = Vec.filled(TEXTURE_DESC_WORDS, 0u64)
+    // word 0: addressMode[0] | addressMode[1] << 32 ; word 1: addressMode[2] | filterMode << 32
+    w[1] = cuda.sys.CU_TR_FILTER_MODE_POINT.to_u64() << 32u64
+    // word 2: flags | maxAnisotropy << 32
+    w[2] = 1u64 << 32u64
+    w
+}
+
+/// Decodes a `CUDA_RESOURCE_DESC` word array (18 words) into `ResourceDesc` (linear / array fields).
+pub fn decode_resource_desc(w: [u64]) -> ResourceDesc {
+    ResourceDesc {
+        res_type: (w[0] & 0xffff_ffffu64).to_u32(),
+        dev_ptr: w[1],
+        format: (w[2] & 0xffff_ffffu64).to_u32(),
+        num_channels: (w[2] >> 32u64).to_u32(),
+        size_bytes: w[3],
+        flags: (w[17] & 0xffff_ffffu64).to_u32(),
+    }
+}
+
+/// Owned `CUtexObject` (`cuTexObjectCreate` / `cuTexObjectDestroy`). Linear.
+pub linear struct TextureObject {
+    priv raw: u64
+}
+
+/// Raw `CUtexObject`.
+pub fn TextureObject.raw(t: TextureObject) -> u64 { t.raw }
+
+/// `cuTexObjectCreate` over a linear device buffer (no resource-view descriptor: `NULL`).
+pub fn TextureObject.create_linear(d: cuda.sys.Driver, ptr: cuda.memory.DevicePtr, size_bytes: u64,
+    format: u32, num_channels: u32) -> TextureObject needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let res: Vec<u64> = linear_resource_desc(ptr, format, num_channels, size_bytes)
+    let td: Vec<u64> = default_texture_desc()
+    let raw: u64 = 0u64
+    cuda.error.check(cuda.sys.cuTexObjectCreate(d, mut raw, res.view_of(), td.view_of(), 0u64))?
+    if raw == 0u64 { fail .NullHandle { what: "CUtexObject" } }
+    TextureObject { raw }
+}
+
+/// `cuTexObjectDestroy`. Consumes the texture object.
+pub fn TextureObject.destroy(d: cuda.sys.Driver, move t: TextureObject)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let TextureObject { raw } = move t
+    cuda.error.check(cuda.sys.cuTexObjectDestroy(d, raw))?
+}
+
+/// `cuTexObjectGetResourceDesc`.
+pub fn TextureObject.resource_desc(d: cuda.sys.Driver, t: TextureObject) -> ResourceDesc
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let w: Vec<u64> = Vec.filled(RESOURCE_DESC_WORDS, 0u64)
+    cuda.error.check(cuda.sys.cuTexObjectGetResourceDesc(d, mut w.items.slice_mut(0u64, RESOURCE_DESC_WORDS), t.raw))?
+    decode_resource_desc(w.view_of())
+}

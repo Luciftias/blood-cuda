@@ -1,0 +1,19 @@
+/// `cuda.nvrtc`: NVRTC (CUDA runtime compilation) bindings in Blood. Loads `nvrtc64_120_0.dll`
+/// (CUDA 12.9 — the line that still targets `sm_61`) at run time; nothing is linked at build time.
+///
+/// Tests pair it with the `cuda` driver package (see `nvrtc_tests.blood`) to compile CUDA C at
+/// run time and launch the kernel on the GTX 1060.
+Package {
+    name: "cuda.nvrtc"
+    caps: []
+    test_caps: [.Stdio]
+    test_deps: [Dep { name: "cuda", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: [
+            "@indirect",
+            "LoadLibraryExA",
+            "GetProcAddress",
+            "FreeLibrary",
+        ]
+    }
+}

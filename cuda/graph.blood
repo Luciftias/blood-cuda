@@ -1,0 +1,206 @@
+/// CUDA Graphs: `cuGraphCreate`, `cuGraphAddKernelNode`, `cuGraphInstantiate`, `cuGraphLaunch`,
+/// `cuGraphGetNodes`, `cuGraphNodeGetType`, `cuGraphKernelNodeGetParams`, `cuGraphDebugDotPrint`,
+/// `cuGraphDestroy`, `cuGraphExecDestroy`.
+///
+/// A `Graph` is linear (destroy with `Graph.close`); a `GraphExec` (instantiated graph) is linear
+/// too. Kernel parameters are copied by `cuGraphAddKernelNode` at add time, so the `KernelParams`
+/// arena only has to be alive during `Graph.add_kernel_node`.
+namespace cuda.graph;
+
+/// `CUgraphNode` (copyable handle, valid while its graph lives).
+@derive(Copy, Eq)
+pub struct GraphNode {
+    priv raw: u64
+}
+
+/// Raw `CUgraphNode`.
+pub fn GraphNode.raw(n: GraphNode) -> u64 { n.raw }
+
+/// `CUgraphNodeType` (cuda.h `CUgraphNodeType_enum`), the variants this package names.
+@derive(Copy, Eq)
+pub enum GraphNodeType { Kernel, Memcpy, Memset, Host, NestedGraph, Empty, WaitEvent, EventRecord }
+
+/// Maps a `CUgraphNodeType` value (`None` for types not listed here).
+pub fn GraphNodeType.from_code(n: i32) -> Option<GraphNodeType> {
+    match n {
+        0i32 => .Some(.Kernel)
+        1i32 => .Some(.Memcpy)
+        2i32 => .Some(.Memset)
+        3i32 => .Some(.Host)
+        4i32 => .Some(.NestedGraph)
+        5i32 => .Some(.Empty)
+        6i32 => .Some(.WaitEvent)
+        7i32 => .Some(.EventRecord)
+        _ => .None
+    }
+}
+
+/// A kernel invocation for a graph node: function, launch geometry and dynamic shared memory.
+@derive(Copy, Eq)
+pub struct KernelInvocation {
+    pub f: cuda.function.Function
+    pub grid: cuda.function.Grid
+    pub block: cuda.function.Block
+    pub shared_mem: u32
+}
+
+/// `CUDA_KERNEL_NODE_PARAMS` as read back from `cuGraphKernelNodeGetParams` (72 bytes: not `Copy`).
+@derive(Eq)
+pub struct KernelNodeParams {
+    pub func: u64
+    pub grid_x: u32
+    pub grid_y: u32
+    pub grid_z: u32
+    pub block_x: u32
+    pub block_y: u32
+    pub block_z: u32
+    pub shared_mem: u32
+    pub kernel_params: u64
+    pub extra: u64
+    pub kern: u64
+    pub ctx: u64
+}
+
+/// Owned `CUgraph` (`cuGraphCreate` / `cuGraphDestroy`). Linear.
+pub linear struct Graph {
+    priv raw: u64
+}
+
+/// Raw `CUgraph`.
+pub fn Graph.raw(g: Graph) -> u64 { g.raw }
+
+/// `cuGraphCreate(flags = 0)`.
+pub fn Graph.create(d: cuda.sys.Driver) -> Graph needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let raw: u64 = 0u64
+    cuda.error.check(cuda.sys.cuGraphCreate(d, mut raw, 0u32))?
+    if raw == 0u64 { fail .NullHandle { what: "CUgraph" } }
+    Graph { raw }
+}
+
+/// `cuGraphDestroy`. Consumes the graph.
+pub fn Graph.close(d: cuda.sys.Driver, move g: Graph) needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let Graph { raw } = move g
+    cuda.error.check(cuda.sys.cuGraphDestroy(d, raw))?
+}
+
+/// `cuGraphAddKernelNode` (no dependencies). The parameter values are copied into the node by the
+/// driver; the `KernelParams` table address comes from `KernelParams.ptrs_addr`.
+pub fn Graph.add_kernel_node(d: cuda.sys.Driver, g: Graph, inv: KernelInvocation,
+    params: cuda.function.KernelParams) -> GraphNode
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let node_params = cuda.sys.CUDA_KERNEL_NODE_PARAMS {
+        func: inv.f.raw(),
+        grid_x: inv.grid.dim_x(),
+        grid_y: inv.grid.dim_y(),
+        grid_z: inv.grid.dim_z(),
+        block_x: inv.block.dim_x(),
+        block_y: inv.block.dim_y(),
+        block_z: inv.block.dim_z(),
+        shared_mem: inv.shared_mem,
+        kernel_params: cuda.function.KernelParams.ptrs_addr(params),
+        extra: 0u64,
+        kern: 0u64,
+        ctx: 0u64,
+    }
+    let node: u64 = 0u64
+    cuda.error.check(cuda.sys.cuGraphAddKernelNode(d, mut node, g.raw, 0u64, 0u64, node_params))?
+    if node == 0u64 { fail .NullHandle { what: "CUgraphNode" } }
+    GraphNode { raw: node }
+}
+
+/// `cuGraphGetNodes` count (`nodes = NULL`).
+pub fn Graph.num_nodes(d: cuda.sys.Driver, g: Graph) -> u64 needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let num: u64 = 0u64
+    cuda.error.check(cuda.sys.cuGraphGetNodes(d, g.raw, .None, mut num))?
+    num
+}
+
+/// `cuGraphGetNodes` — the graph's nodes.
+pub fn Graph.nodes(d: cuda.sys.Driver, g: Graph) -> Vec<GraphNode>
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let n = Graph.num_nodes(d, g)?
+    let out: Vec<GraphNode> = Vec.with_capacity(n)
+    if n == 0u64 { return out }
+    let ids: Vec<u64> = Vec.filled(n, 0u64)
+    let some_nodes: Option<[u64]> = .Some(ids.items.slice_mut(0u64, n))
+    let num: u64 = n
+    cuda.error.check(cuda.sys.cuGraphGetNodes(d, g.raw, some_nodes, mut num))?
+    let k: u64 = 0
+    while k < n {
+        out.push(GraphNode { raw: ids[k] })
+        k += 1u64
+    }
+    out
+}
+
+/// `cuGraphNodeGetType`.
+pub fn GraphNode.node_type(d: cuda.sys.Driver, n: GraphNode) -> GraphNodeType
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let kind: i32 = 0i32
+    cuda.error.check(cuda.sys.cuGraphNodeGetType(d, n.raw, mut kind))?
+    match GraphNodeType.from_code(kind) {
+        .Some(k) => k,
+        .None => fail .InvalidArgument,
+    }
+}
+
+/// `cuGraphKernelNodeGetParams` (decoded from the 72-byte `CUDA_KERNEL_NODE_PARAMS`).
+pub fn GraphNode.kernel_node_params(d: cuda.sys.Driver, n: GraphNode) -> KernelNodeParams
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let w: Vec<u64> = Vec.filled(9u64, 0u64)
+    cuda.error.check(cuda.sys.cuGraphKernelNodeGetParams(d, n.raw, mut w.items.slice_mut(0u64, 9u64)))?
+    KernelNodeParams {
+        func: w[0],
+        grid_x: (w[1] & 0xffff_ffffu64).to_u32(),
+        grid_y: (w[1] >> 32u64).to_u32(),
+        grid_z: (w[2] & 0xffff_ffffu64).to_u32(),
+        block_x: (w[2] >> 32u64).to_u32(),
+        block_y: (w[3] & 0xffff_ffffu64).to_u32(),
+        block_z: (w[3] >> 32u64).to_u32(),
+        shared_mem: (w[4] & 0xffff_ffffu64).to_u32(),
+        kernel_params: w[5],
+        extra: w[6],
+        kern: w[7],
+        ctx: w[8],
+    }
+}
+
+/// `cuGraphDebugDotPrint(graph, path, flags = 0)` — writes the graph as a Graphviz dot file.
+pub fn Graph.debug_dot(d: cuda.sys.Driver, g: Graph, path: std.ffi.CStr)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuGraphDebugDotPrint(d, g.raw, path, 0u32))?
+}
+
+/// An instantiated graph (`cuGraphInstantiate` / `cuGraphExecDestroy`). Linear.
+pub linear struct GraphExec {
+    priv raw: u64
+}
+
+/// Raw `CUgraphExec`.
+pub fn GraphExec.raw(e: GraphExec) -> u64 { e.raw }
+
+/// `cuGraphInstantiate(exec, graph, flags = 0)`.
+pub fn Graph.instantiate(d: cuda.sys.Driver, g: Graph) -> GraphExec
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let raw: u64 = 0u64
+    cuda.error.check(cuda.sys.cuGraphInstantiate(d, mut raw, g.raw, 0u64))?
+    if raw == 0u64 { fail .NullHandle { what: "CUgraphExec" } }
+    GraphExec { raw }
+}
+
+/// `cuGraphExecDestroy`. Consumes the instantiated graph.
+pub fn GraphExec.close(d: cuda.sys.Driver, move e: GraphExec)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let GraphExec { raw } = move e
+    cuda.error.check(cuda.sys.cuGraphExecDestroy(d, raw))?
+}
+
+/// `cuGraphLaunch(exec, stream)` (`None` = legacy default stream).
+pub fn GraphExec.launch(d: cuda.sys.Driver, e: GraphExec, stream: Option<cuda.stream.StreamRef>)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let s: u64 = match stream {
+        .Some(r) => r.raw(),
+        .None => 0u64,
+    }
+    cuda.error.check(cuda.sys.cuGraphLaunch(d, e.raw, s))?
+}

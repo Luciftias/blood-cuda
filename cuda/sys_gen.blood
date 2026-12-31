@@ -1,0 +1,914 @@
+/// GENERATED M1 symbol table for the CUDA Driver API core: `CuCall` `@indirect` ops (one per
+/// export), the `Symbols` record, raw call helpers (same namespace, so the sealed ops stay
+/// package-private), constants and C-layout structs. Prototypes transcribed from
+/// `reference/cuda-13/include/cuda.h` (CUDA 13.0.96) for the symbols of
+/// `docs/reference/cust-driver-symbols.md`. The checked-in Blood generator
+/// (`tools/gen_cuda_bindings`) replaces this transcription in M1.
+namespace cuda.sys;
+
+/// Capability authorizing indirect calls into the CUDA driver.
+/// Ops are `priv` and sealed to this namespace: callers reach them only through the `cu*` raw
+/// helpers below, which stay inside `cuda.sys`.
+pub shareable extern service CuCall {
+    @indirect priv fn cuInit(fp: u64, flags: u32) -> i32;
+    @indirect priv fn cuDriverGetVersion(fp: u64, mut version: i32) -> i32;
+    @indirect priv fn cuGetErrorName(fp: u64, error: i32, mut pstr: u64) -> i32;
+    @indirect priv fn cuGetErrorString(fp: u64, error: i32, mut pstr: u64) -> i32;
+    @indirect priv fn cuDeviceGetCount(fp: u64, mut count: i32) -> i32;
+    @indirect priv fn cuDeviceGet(fp: u64, mut device: i32, ordinal: i32) -> i32;
+    @indirect priv fn cuDeviceGetName(fp: u64, @ptr mut name: [u8], len: i32, dev: i32) -> i32;
+    @indirect priv fn cuDeviceTotalMem_v2(fp: u64, mut bytes: u64, dev: i32) -> i32;
+    @indirect priv fn cuDeviceGetUuid(fp: u64, @ptr mut uuid: [u8], dev: i32) -> i32;
+    @indirect priv fn cuDeviceGetAttribute(fp: u64, mut pi: i32, attrib: i32, dev: i32) -> i32;
+    @indirect priv fn cuCtxCreate_v4(fp: u64, mut ctx: u64, params: u64, flags: u32, dev: i32) -> i32;
+    @indirect priv fn cuCtxDestroy_v2(fp: u64, ctx: u64) -> i32;
+    @indirect priv fn cuCtxSetCurrent(fp: u64, ctx: u64) -> i32;
+    @indirect priv fn cuCtxGetCurrent(fp: u64, mut ctx: u64) -> i32;
+    @indirect priv fn cuCtxPushCurrent_v2(fp: u64, ctx: u64) -> i32;
+    @indirect priv fn cuCtxPopCurrent_v2(fp: u64, mut ctx: u64) -> i32;
+    @indirect priv fn cuCtxSynchronize(fp: u64) -> i32;
+    @indirect priv fn cuCtxGetDevice(fp: u64, mut dev: i32) -> i32;
+    @indirect priv fn cuCtxGetFlags(fp: u64, mut flags: u32) -> i32;
+    @indirect priv fn cuCtxGetApiVersion(fp: u64, ctx: u64, mut version: u32) -> i32;
+    @indirect priv fn cuCtxSetCacheConfig(fp: u64, config: i32) -> i32;
+    @indirect priv fn cuCtxGetCacheConfig(fp: u64, mut config: i32) -> i32;
+    @indirect priv fn cuCtxSetSharedMemConfig(fp: u64, config: i32) -> i32;
+    @indirect priv fn cuCtxGetSharedMemConfig(fp: u64, mut config: i32) -> i32;
+    @indirect priv fn cuCtxSetLimit(fp: u64, limit: i32, value: u64) -> i32;
+    @indirect priv fn cuCtxGetLimit(fp: u64, mut value: u64, limit: i32) -> i32;
+    @indirect priv fn cuCtxGetStreamPriorityRange(fp: u64, mut least: i32, mut greatest: i32) -> i32;
+    @indirect priv fn cuDevicePrimaryCtxRetain(fp: u64, mut ctx: u64, dev: i32) -> i32;
+    @indirect priv fn cuDevicePrimaryCtxRelease_v2(fp: u64, dev: i32) -> i32;
+    @indirect priv fn cuDevicePrimaryCtxReset_v2(fp: u64, dev: i32) -> i32;
+    @indirect priv fn cuDevicePrimaryCtxSetFlags_v2(fp: u64, dev: i32, flags: u32) -> i32;
+    @indirect priv fn cuModuleLoadData(fp: u64, mut module: u64, @ptr image: [u8]) -> i32;
+    @indirect priv fn cuModuleLoadDataEx(fp: u64, mut module: u64, @ptr image: [u8], num_options: u32, @ptr options: [i32], @ptr values: [u64]) -> i32;
+    @indirect priv fn cuModuleGetFunction(fp: u64, mut func: u64, module: u64, name: std.ffi.CStr) -> i32;
+    @indirect priv fn cuModuleGetGlobal_v2(fp: u64, mut dptr: u64, mut bytes: u64, module: u64, name: std.ffi.CStr) -> i32;
+    @indirect priv fn cuModuleUnload(fp: u64, module: u64) -> i32;
+    @indirect priv fn cuLaunchKernel(fp: u64, f: u64, gx: u32, gy: u32, gz: u32, bx: u32, by: u32, bz: u32, shared: u32, stream: u64, @ptr kernel_params: Option<[u64]>, @ptr extra: Option<[u64]>) -> i32;
+    @indirect priv fn cuFuncGetAttribute(fp: u64, mut pi: i32, attrib: i32, f: u64) -> i32;
+    @indirect priv fn cuFuncSetCacheConfig(fp: u64, f: u64, config: i32) -> i32;
+    @indirect priv fn cuFuncSetSharedMemConfig(fp: u64, f: u64, config: i32) -> i32;
+    @indirect priv fn cuOccupancyMaxActiveBlocksPerMultiprocessor(fp: u64, mut num_blocks: i32, f: u64, block_size: i32, dyn_smem: u64) -> i32;
+    @indirect priv fn cuOccupancyMaxPotentialBlockSize(fp: u64, mut min_grid: i32, mut block_size: i32, f: u64, block_to_smem: u64, dyn_smem: u64, block_limit: i32) -> i32;
+    @indirect priv fn cuOccupancyAvailableDynamicSMemPerBlock(fp: u64, mut dyn_smem: u64, f: u64, num_blocks: i32, block_size: i32) -> i32;
+    @indirect priv fn cuStreamCreateWithPriority(fp: u64, mut stream: u64, flags: u32, priority: i32) -> i32;
+    @indirect priv fn cuStreamDestroy_v2(fp: u64, stream: u64) -> i32;
+    @indirect priv fn cuStreamSynchronize(fp: u64, stream: u64) -> i32;
+    @indirect priv fn cuStreamQuery(fp: u64, stream: u64) -> i32;
+    @indirect priv fn cuStreamWaitEvent(fp: u64, stream: u64, event: u64, flags: u32) -> i32;
+    @indirect priv fn cuStreamGetFlags(fp: u64, stream: u64, mut flags: u32) -> i32;
+    @indirect priv fn cuStreamGetPriority(fp: u64, stream: u64, mut priority: i32) -> i32;
+    @indirect priv fn cuEventCreate(fp: u64, mut event: u64, flags: u32) -> i32;
+    @indirect priv fn cuEventDestroy_v2(fp: u64, event: u64) -> i32;
+    @indirect priv fn cuEventRecord(fp: u64, event: u64, stream: u64) -> i32;
+    @indirect priv fn cuEventQuery(fp: u64, event: u64) -> i32;
+    @indirect priv fn cuEventSynchronize(fp: u64, event: u64) -> i32;
+    @indirect priv fn cuEventElapsedTime(fp: u64, mut ms: f32, start: u64, end: u64) -> i32;
+    @indirect priv fn cuMemAlloc_v2(fp: u64, mut dptr: u64, bytes: u64) -> i32;
+    @indirect priv fn cuMemFree_v2(fp: u64, dptr: u64) -> i32;
+    @indirect priv fn cuMemAllocAsync(fp: u64, mut dptr: u64, bytes: u64, stream: u64) -> i32;
+    @indirect priv fn cuMemFreeAsync(fp: u64, dptr: u64, stream: u64) -> i32;
+    @indirect priv fn cuMemAllocManaged(fp: u64, mut dptr: u64, bytes: u64, flags: u32) -> i32;
+    @indirect priv fn cuMemAllocHost_v2(fp: u64, mut pp: u64, bytes: u64) -> i32;
+    @indirect priv fn cuMemFreeHost(fp: u64, pp: u64) -> i32;
+    @indirect priv fn cuMemAllocPitch_v2(fp: u64, mut dptr: u64, mut pitch: u64, width_bytes: u64, height: u64, elem_bytes: u32) -> i32;
+    @indirect priv fn cuMemGetInfo_v2(fp: u64, mut free_bytes: u64, mut total: u64) -> i32;
+    @indirect priv fn cuMemcpyHtoD_v2(fp: u64, dst: u64, @ptr src: [u8], bytes: u64) -> i32;
+    @indirect priv fn cuMemcpyDtoH_v2(fp: u64, @ptr mut dst: [u8], src: u64, bytes: u64) -> i32;
+    @indirect priv fn cuMemcpyHtoDAsync_v2(fp: u64, dst: u64, @ptr src: [u8], bytes: u64, stream: u64) -> i32;
+    @indirect priv fn cuMemcpyDtoHAsync_v2(fp: u64, @ptr mut dst: [u8], src: u64, bytes: u64, stream: u64) -> i32;
+    @indirect priv fn cuMemcpyDtoD_v2(fp: u64, dst: u64, src: u64, bytes: u64) -> i32;
+    @indirect priv fn cuMemcpyDtoDAsync_v2(fp: u64, dst: u64, src: u64, bytes: u64, stream: u64) -> i32;
+    @indirect priv fn cuMemcpy2D_v2(fp: u64, copy: CUDA_MEMCPY2D) -> i32;
+    @indirect priv fn cuMemsetD8_v2(fp: u64, dst: u64, value: u8, n: u64) -> i32;
+    @indirect priv fn cuMemsetD16_v2(fp: u64, dst: u64, value: u16, n: u64) -> i32;
+    @indirect priv fn cuMemsetD32_v2(fp: u64, dst: u64, value: u32, n: u64) -> i32;
+    @indirect priv fn cuMemsetD8Async(fp: u64, dst: u64, value: u8, n: u64, stream: u64) -> i32;
+    @indirect priv fn cuMemsetD16Async(fp: u64, dst: u64, value: u16, n: u64, stream: u64) -> i32;
+    @indirect priv fn cuMemsetD32Async(fp: u64, dst: u64, value: u32, n: u64, stream: u64) -> i32;
+    @indirect priv fn cuMemAdvise_v2(fp: u64, dptr: u64, count: u64, advice: i32, move loc: CUmemLocation) -> i32;
+    @indirect priv fn cuMemPrefetchAsync_v2(fp: u64, dptr: u64, count: u64, move loc: CUmemLocation, flags: u32, stream: u64) -> i32;
+    @indirect priv fn cuLinkCreate_v2(fp: u64, num_options: u32, @ptr options: [i32], @ptr values: [u64], mut state: u64) -> i32;
+    @indirect priv fn cuLinkAddData_v2(fp: u64, state: u64, kind: i32, @ptr data: [u8], size: u64, name: std.ffi.CStr, num_options: u32, @ptr options: [i32], @ptr values: [u64]) -> i32;
+    @indirect priv fn cuLinkComplete(fp: u64, state: u64, mut cubin: u64, mut size: u64) -> i32;
+    @indirect priv fn cuLinkDestroy(fp: u64, state: u64) -> i32;
+    @indirect priv fn cuCtxCreate_v2(fp: u64, mut ctx: u64, flags: u32, dev: i32) -> i32;
+    @indirect priv fn cuGraphCreate(fp: u64, mut graph: u64, flags: u32) -> i32;
+    @indirect priv fn cuGraphDestroy(fp: u64, graph: u64) -> i32;
+    @indirect priv fn cuGraphAddKernelNode(fp: u64, mut node: u64, graph: u64, deps: u64, num_deps: u64, params: CUDA_KERNEL_NODE_PARAMS) -> i32;
+    @indirect priv fn cuGraphInstantiate(fp: u64, mut exec: u64, graph: u64, flags: u64) -> i32;
+    @indirect priv fn cuGraphExecDestroy(fp: u64, exec: u64) -> i32;
+    @indirect priv fn cuGraphLaunch(fp: u64, exec: u64, stream: u64) -> i32;
+    @indirect priv fn cuGraphGetNodes(fp: u64, graph: u64, @ptr nodes: Option<[u64]>, mut num: u64) -> i32;
+    @indirect priv fn cuGraphNodeGetType(fp: u64, node: u64, mut kind: i32) -> i32;
+    @indirect priv fn cuGraphKernelNodeGetParams(fp: u64, node: u64, @ptr mut params: [u64]) -> i32;
+    @indirect priv fn cuGraphDebugDotPrint(fp: u64, graph: u64, path: std.ffi.CStr, flags: u32) -> i32;
+    @indirect priv fn cuArray3DCreate_v2(fp: u64, mut handle: u64, desc: CUDA_ARRAY3D_DESCRIPTOR) -> i32;
+    @indirect priv fn cuArray3DGetDescriptor_v2(fp: u64, @ptr mut desc: [u64], handle: u64) -> i32;
+    @indirect priv fn cuArrayDestroy(fp: u64, handle: u64) -> i32;
+    @indirect priv fn cuMemcpyHtoA_v2(fp: u64, array: u64, offset: u64, @ptr src: [u8], bytes: u64) -> i32;
+    @indirect priv fn cuMemcpyAtoH_v2(fp: u64, @ptr mut dst: [u8], array: u64, src_offset: u64, bytes: u64) -> i32;
+    @indirect priv fn cuTexObjectCreate(fp: u64, mut tex: u64, @ptr res: [u64], @ptr tex_desc: [u64], view_desc: u64) -> i32;
+    @indirect priv fn cuTexObjectDestroy(fp: u64, tex: u64) -> i32;
+    @indirect priv fn cuTexObjectGetResourceDesc(fp: u64, @ptr mut res: [u64], tex: u64) -> i32;
+    @indirect priv fn cuSurfObjectCreate(fp: u64, mut surf: u64, @ptr res: [u64]) -> i32;
+    @indirect priv fn cuSurfObjectDestroy(fp: u64, surf: u64) -> i32;
+    @indirect priv fn cuSurfObjectGetResourceDesc(fp: u64, @ptr mut res: [u64], surf: u64) -> i32;
+    @indirect priv fn cuMemcpyHtoD_v2_u16(fp: u64, dst: u64, @ptr src: [u16], bytes: u64) -> i32;
+    @indirect priv fn cuMemcpyHtoD_v2_u32(fp: u64, dst: u64, @ptr src: [u32], bytes: u64) -> i32;
+    @indirect priv fn cuMemcpyHtoD_v2_u64(fp: u64, dst: u64, @ptr src: [u64], bytes: u64) -> i32;
+    @indirect priv fn cuMemcpyHtoD_v2_i32(fp: u64, dst: u64, @ptr src: [i32], bytes: u64) -> i32;
+    @indirect priv fn cuMemcpyHtoD_v2_f32(fp: u64, dst: u64, @ptr src: [f32], bytes: u64) -> i32;
+    @indirect priv fn cuMemcpyHtoD_v2_f64(fp: u64, dst: u64, @ptr src: [f64], bytes: u64) -> i32;
+    @indirect priv fn cuMemcpyDtoH_v2_u16(fp: u64, @ptr mut dst: [u16], src: u64, bytes: u64) -> i32;
+    @indirect priv fn cuMemcpyDtoH_v2_u32(fp: u64, @ptr mut dst: [u32], src: u64, bytes: u64) -> i32;
+    @indirect priv fn cuMemcpyDtoH_v2_u64(fp: u64, @ptr mut dst: [u64], src: u64, bytes: u64) -> i32;
+    @indirect priv fn cuMemcpyDtoH_v2_i32(fp: u64, @ptr mut dst: [i32], src: u64, bytes: u64) -> i32;
+    @indirect priv fn cuMemcpyDtoH_v2_f32(fp: u64, @ptr mut dst: [f32], src: u64, bytes: u64) -> i32;
+    @indirect priv fn cuMemcpyDtoH_v2_f64(fp: u64, @ptr mut dst: [f64], src: u64, bytes: u64) -> i32;
+    @indirect priv fn cuMemcpyHtoDAsync_v2_u16(fp: u64, dst: u64, @ptr src: [u16], bytes: u64, stream: u64) -> i32;
+    @indirect priv fn cuMemcpyHtoDAsync_v2_u32(fp: u64, dst: u64, @ptr src: [u32], bytes: u64, stream: u64) -> i32;
+    @indirect priv fn cuMemcpyHtoDAsync_v2_u64(fp: u64, dst: u64, @ptr src: [u64], bytes: u64, stream: u64) -> i32;
+    @indirect priv fn cuMemcpyHtoDAsync_v2_i32(fp: u64, dst: u64, @ptr src: [i32], bytes: u64, stream: u64) -> i32;
+    @indirect priv fn cuMemcpyHtoDAsync_v2_f32(fp: u64, dst: u64, @ptr src: [f32], bytes: u64, stream: u64) -> i32;
+    @indirect priv fn cuMemcpyHtoDAsync_v2_f64(fp: u64, dst: u64, @ptr src: [f64], bytes: u64, stream: u64) -> i32;
+    @indirect priv fn cuMemcpyDtoHAsync_v2_u16(fp: u64, @ptr mut dst: [u16], src: u64, bytes: u64, stream: u64) -> i32;
+    @indirect priv fn cuMemcpyDtoHAsync_v2_u32(fp: u64, @ptr mut dst: [u32], src: u64, bytes: u64, stream: u64) -> i32;
+    @indirect priv fn cuMemcpyDtoHAsync_v2_u64(fp: u64, @ptr mut dst: [u64], src: u64, bytes: u64, stream: u64) -> i32;
+    @indirect priv fn cuMemcpyDtoHAsync_v2_i32(fp: u64, @ptr mut dst: [i32], src: u64, bytes: u64, stream: u64) -> i32;
+    @indirect priv fn cuMemcpyDtoHAsync_v2_f32(fp: u64, @ptr mut dst: [f32], src: u64, bytes: u64, stream: u64) -> i32;
+    @indirect priv fn cuMemcpyDtoHAsync_v2_f64(fp: u64, @ptr mut dst: [f64], src: u64, bytes: u64, stream: u64) -> i32;
+}
+
+/// Resolved addresses of every driver export the M1 core uses (never 0 after `Driver.open`).
+/// Not `Copy` (672 bytes): `Driver` owns it and wrappers read single fields by borrow.
+pub struct Symbols {
+    priv cuInit: u64
+    priv cuDriverGetVersion: u64
+    priv cuGetErrorName: u64
+    priv cuGetErrorString: u64
+    priv cuDeviceGetCount: u64
+    priv cuDeviceGet: u64
+    priv cuDeviceGetName: u64
+    priv cuDeviceTotalMem_v2: u64
+    priv cuDeviceGetUuid: u64
+    priv cuDeviceGetAttribute: u64
+    priv cuCtxCreate_v4: u64
+    priv cuCtxDestroy_v2: u64
+    priv cuCtxSetCurrent: u64
+    priv cuCtxGetCurrent: u64
+    priv cuCtxPushCurrent_v2: u64
+    priv cuCtxPopCurrent_v2: u64
+    priv cuCtxSynchronize: u64
+    priv cuCtxGetDevice: u64
+    priv cuCtxGetFlags: u64
+    priv cuCtxGetApiVersion: u64
+    priv cuCtxSetCacheConfig: u64
+    priv cuCtxGetCacheConfig: u64
+    priv cuCtxSetSharedMemConfig: u64
+    priv cuCtxGetSharedMemConfig: u64
+    priv cuCtxSetLimit: u64
+    priv cuCtxGetLimit: u64
+    priv cuCtxGetStreamPriorityRange: u64
+    priv cuDevicePrimaryCtxRetain: u64
+    priv cuDevicePrimaryCtxRelease_v2: u64
+    priv cuDevicePrimaryCtxReset_v2: u64
+    priv cuDevicePrimaryCtxSetFlags_v2: u64
+    priv cuModuleLoadData: u64
+    priv cuModuleLoadDataEx: u64
+    priv cuModuleGetFunction: u64
+    priv cuModuleGetGlobal_v2: u64
+    priv cuModuleUnload: u64
+    priv cuLaunchKernel: u64
+    priv cuFuncGetAttribute: u64
+    priv cuFuncSetCacheConfig: u64
+    priv cuFuncSetSharedMemConfig: u64
+    priv cuOccupancyMaxActiveBlocksPerMultiprocessor: u64
+    priv cuOccupancyMaxPotentialBlockSize: u64
+    priv cuOccupancyAvailableDynamicSMemPerBlock: u64
+    priv cuStreamCreateWithPriority: u64
+    priv cuStreamDestroy_v2: u64
+    priv cuStreamSynchronize: u64
+    priv cuStreamQuery: u64
+    priv cuStreamWaitEvent: u64
+    priv cuStreamGetFlags: u64
+    priv cuStreamGetPriority: u64
+    priv cuEventCreate: u64
+    priv cuEventDestroy_v2: u64
+    priv cuEventRecord: u64
+    priv cuEventQuery: u64
+    priv cuEventSynchronize: u64
+    priv cuEventElapsedTime: u64
+    priv cuMemAlloc_v2: u64
+    priv cuMemFree_v2: u64
+    priv cuMemAllocAsync: u64
+    priv cuMemFreeAsync: u64
+    priv cuMemAllocManaged: u64
+    priv cuMemAllocHost_v2: u64
+    priv cuMemFreeHost: u64
+    priv cuMemAllocPitch_v2: u64
+    priv cuMemGetInfo_v2: u64
+    priv cuMemcpyHtoD_v2: u64
+    priv cuMemcpyDtoH_v2: u64
+    priv cuMemcpyHtoDAsync_v2: u64
+    priv cuMemcpyDtoHAsync_v2: u64
+    priv cuMemcpyDtoD_v2: u64
+    priv cuMemcpyDtoDAsync_v2: u64
+    priv cuMemcpy2D_v2: u64
+    priv cuMemsetD8_v2: u64
+    priv cuMemsetD16_v2: u64
+    priv cuMemsetD32_v2: u64
+    priv cuMemsetD8Async: u64
+    priv cuMemsetD16Async: u64
+    priv cuMemsetD32Async: u64
+    priv cuMemAdvise_v2: u64
+    priv cuMemPrefetchAsync_v2: u64
+    priv cuLinkCreate_v2: u64
+    priv cuLinkAddData_v2: u64
+    priv cuLinkComplete: u64
+    priv cuLinkDestroy: u64
+    priv cuCtxCreate_v2: u64
+    priv cuGraphCreate: u64
+    priv cuGraphDestroy: u64
+    priv cuGraphAddKernelNode: u64
+    priv cuGraphInstantiate: u64
+    priv cuGraphExecDestroy: u64
+    priv cuGraphLaunch: u64
+    priv cuGraphGetNodes: u64
+    priv cuGraphNodeGetType: u64
+    priv cuGraphKernelNodeGetParams: u64
+    priv cuGraphDebugDotPrint: u64
+    priv cuArray3DCreate_v2: u64
+    priv cuArray3DGetDescriptor_v2: u64
+    priv cuArrayDestroy: u64
+    priv cuMemcpyHtoA_v2: u64
+    priv cuMemcpyAtoH_v2: u64
+    priv cuTexObjectCreate: u64
+    priv cuTexObjectDestroy: u64
+    priv cuTexObjectGetResourceDesc: u64
+    priv cuSurfObjectCreate: u64
+    priv cuSurfObjectDestroy: u64
+    priv cuSurfObjectGetResourceDesc: u64
+}
+
+// ---- raw call helpers: one per op, inside this namespace, result returned unchecked ----
+pub fn cuInit(d: Driver, flags: u32) -> i32 needs { CuCall } {
+    CuCall.cuInit(d.syms.cuInit, flags)
+}
+pub fn cuDriverGetVersion(d: Driver, mut version: i32) -> i32 needs { CuCall } {
+    CuCall.cuDriverGetVersion(d.syms.cuDriverGetVersion, mut version)
+}
+pub fn cuGetErrorName(d: Driver, error: i32, mut pstr: u64) -> i32 needs { CuCall } {
+    CuCall.cuGetErrorName(d.syms.cuGetErrorName, error, mut pstr)
+}
+pub fn cuGetErrorString(d: Driver, error: i32, mut pstr: u64) -> i32 needs { CuCall } {
+    CuCall.cuGetErrorString(d.syms.cuGetErrorString, error, mut pstr)
+}
+pub fn cuDeviceGetCount(d: Driver, mut count: i32) -> i32 needs { CuCall } {
+    CuCall.cuDeviceGetCount(d.syms.cuDeviceGetCount, mut count)
+}
+pub fn cuDeviceGet(d: Driver, mut device: i32, ordinal: i32) -> i32 needs { CuCall } {
+    CuCall.cuDeviceGet(d.syms.cuDeviceGet, mut device, ordinal)
+}
+pub fn cuDeviceGetName(d: Driver, mut name: [u8], len: i32, dev: i32) -> i32 needs { CuCall } {
+    CuCall.cuDeviceGetName(d.syms.cuDeviceGetName, mut name, len, dev)
+}
+pub fn cuDeviceTotalMem_v2(d: Driver, mut bytes: u64, dev: i32) -> i32 needs { CuCall } {
+    CuCall.cuDeviceTotalMem_v2(d.syms.cuDeviceTotalMem_v2, mut bytes, dev)
+}
+pub fn cuDeviceGetUuid(d: Driver, mut uuid: [u8], dev: i32) -> i32 needs { CuCall } {
+    CuCall.cuDeviceGetUuid(d.syms.cuDeviceGetUuid, mut uuid, dev)
+}
+pub fn cuDeviceGetAttribute(d: Driver, mut pi: i32, attrib: i32, dev: i32) -> i32 needs { CuCall } {
+    CuCall.cuDeviceGetAttribute(d.syms.cuDeviceGetAttribute, mut pi, attrib, dev)
+}
+pub fn cuCtxCreate_v4(d: Driver, mut ctx: u64, params: u64, flags: u32, dev: i32) -> i32 needs { CuCall } {
+    CuCall.cuCtxCreate_v4(d.syms.cuCtxCreate_v4, mut ctx, params, flags, dev)
+}
+pub fn cuCtxDestroy_v2(d: Driver, ctx: u64) -> i32 needs { CuCall } {
+    CuCall.cuCtxDestroy_v2(d.syms.cuCtxDestroy_v2, ctx)
+}
+pub fn cuCtxSetCurrent(d: Driver, ctx: u64) -> i32 needs { CuCall } {
+    CuCall.cuCtxSetCurrent(d.syms.cuCtxSetCurrent, ctx)
+}
+pub fn cuCtxGetCurrent(d: Driver, mut ctx: u64) -> i32 needs { CuCall } {
+    CuCall.cuCtxGetCurrent(d.syms.cuCtxGetCurrent, mut ctx)
+}
+pub fn cuCtxPushCurrent_v2(d: Driver, ctx: u64) -> i32 needs { CuCall } {
+    CuCall.cuCtxPushCurrent_v2(d.syms.cuCtxPushCurrent_v2, ctx)
+}
+pub fn cuCtxPopCurrent_v2(d: Driver, mut ctx: u64) -> i32 needs { CuCall } {
+    CuCall.cuCtxPopCurrent_v2(d.syms.cuCtxPopCurrent_v2, mut ctx)
+}
+pub fn cuCtxSynchronize(d: Driver) -> i32 needs { CuCall } {
+    CuCall.cuCtxSynchronize(d.syms.cuCtxSynchronize)
+}
+pub fn cuCtxGetDevice(d: Driver, mut dev: i32) -> i32 needs { CuCall } {
+    CuCall.cuCtxGetDevice(d.syms.cuCtxGetDevice, mut dev)
+}
+pub fn cuCtxGetFlags(d: Driver, mut flags: u32) -> i32 needs { CuCall } {
+    CuCall.cuCtxGetFlags(d.syms.cuCtxGetFlags, mut flags)
+}
+pub fn cuCtxGetApiVersion(d: Driver, ctx: u64, mut version: u32) -> i32 needs { CuCall } {
+    CuCall.cuCtxGetApiVersion(d.syms.cuCtxGetApiVersion, ctx, mut version)
+}
+pub fn cuCtxSetCacheConfig(d: Driver, config: i32) -> i32 needs { CuCall } {
+    CuCall.cuCtxSetCacheConfig(d.syms.cuCtxSetCacheConfig, config)
+}
+pub fn cuCtxGetCacheConfig(d: Driver, mut config: i32) -> i32 needs { CuCall } {
+    CuCall.cuCtxGetCacheConfig(d.syms.cuCtxGetCacheConfig, mut config)
+}
+pub fn cuCtxSetSharedMemConfig(d: Driver, config: i32) -> i32 needs { CuCall } {
+    CuCall.cuCtxSetSharedMemConfig(d.syms.cuCtxSetSharedMemConfig, config)
+}
+pub fn cuCtxGetSharedMemConfig(d: Driver, mut config: i32) -> i32 needs { CuCall } {
+    CuCall.cuCtxGetSharedMemConfig(d.syms.cuCtxGetSharedMemConfig, mut config)
+}
+pub fn cuCtxSetLimit(d: Driver, limit: i32, value: u64) -> i32 needs { CuCall } {
+    CuCall.cuCtxSetLimit(d.syms.cuCtxSetLimit, limit, value)
+}
+pub fn cuCtxGetLimit(d: Driver, mut value: u64, limit: i32) -> i32 needs { CuCall } {
+    CuCall.cuCtxGetLimit(d.syms.cuCtxGetLimit, mut value, limit)
+}
+pub fn cuCtxGetStreamPriorityRange(d: Driver, mut least: i32, mut greatest: i32) -> i32 needs { CuCall } {
+    CuCall.cuCtxGetStreamPriorityRange(d.syms.cuCtxGetStreamPriorityRange, mut least, mut greatest)
+}
+pub fn cuDevicePrimaryCtxRetain(d: Driver, mut ctx: u64, dev: i32) -> i32 needs { CuCall } {
+    CuCall.cuDevicePrimaryCtxRetain(d.syms.cuDevicePrimaryCtxRetain, mut ctx, dev)
+}
+pub fn cuDevicePrimaryCtxRelease_v2(d: Driver, dev: i32) -> i32 needs { CuCall } {
+    CuCall.cuDevicePrimaryCtxRelease_v2(d.syms.cuDevicePrimaryCtxRelease_v2, dev)
+}
+pub fn cuDevicePrimaryCtxReset_v2(d: Driver, dev: i32) -> i32 needs { CuCall } {
+    CuCall.cuDevicePrimaryCtxReset_v2(d.syms.cuDevicePrimaryCtxReset_v2, dev)
+}
+pub fn cuDevicePrimaryCtxSetFlags_v2(d: Driver, dev: i32, flags: u32) -> i32 needs { CuCall } {
+    CuCall.cuDevicePrimaryCtxSetFlags_v2(d.syms.cuDevicePrimaryCtxSetFlags_v2, dev, flags)
+}
+pub fn cuModuleLoadData(d: Driver, mut module: u64, image: [u8]) -> i32 needs { CuCall } {
+    CuCall.cuModuleLoadData(d.syms.cuModuleLoadData, mut module, image)
+}
+pub fn cuModuleLoadDataEx(d: Driver, mut module: u64, image: [u8], num_options: u32, options: [i32], values: [u64]) -> i32 needs { CuCall } {
+    CuCall.cuModuleLoadDataEx(d.syms.cuModuleLoadDataEx, mut module, image, num_options, options, values)
+}
+pub fn cuModuleGetFunction(d: Driver, mut func: u64, module: u64, name: std.ffi.CStr) -> i32 needs { CuCall } {
+    CuCall.cuModuleGetFunction(d.syms.cuModuleGetFunction, mut func, module, name)
+}
+pub fn cuModuleGetGlobal_v2(d: Driver, mut dptr: u64, mut bytes: u64, module: u64, name: std.ffi.CStr) -> i32 needs { CuCall } {
+    CuCall.cuModuleGetGlobal_v2(d.syms.cuModuleGetGlobal_v2, mut dptr, mut bytes, module, name)
+}
+pub fn cuModuleUnload(d: Driver, module: u64) -> i32 needs { CuCall } {
+    CuCall.cuModuleUnload(d.syms.cuModuleUnload, module)
+}
+pub fn cuLaunchKernel(d: Driver, f: u64, gx: u32, gy: u32, gz: u32, bx: u32, by: u32, bz: u32, shared: u32, stream: u64, kernel_params: Option<[u64]>, extra: Option<[u64]>) -> i32 needs { CuCall } {
+    CuCall.cuLaunchKernel(d.syms.cuLaunchKernel, f, gx, gy, gz, bx, by, bz, shared, stream, kernel_params, extra)
+}
+pub fn cuFuncGetAttribute(d: Driver, mut pi: i32, attrib: i32, f: u64) -> i32 needs { CuCall } {
+    CuCall.cuFuncGetAttribute(d.syms.cuFuncGetAttribute, mut pi, attrib, f)
+}
+pub fn cuFuncSetCacheConfig(d: Driver, f: u64, config: i32) -> i32 needs { CuCall } {
+    CuCall.cuFuncSetCacheConfig(d.syms.cuFuncSetCacheConfig, f, config)
+}
+pub fn cuFuncSetSharedMemConfig(d: Driver, f: u64, config: i32) -> i32 needs { CuCall } {
+    CuCall.cuFuncSetSharedMemConfig(d.syms.cuFuncSetSharedMemConfig, f, config)
+}
+pub fn cuOccupancyMaxActiveBlocksPerMultiprocessor(d: Driver, mut num_blocks: i32, f: u64, block_size: i32, dyn_smem: u64) -> i32 needs { CuCall } {
+    CuCall.cuOccupancyMaxActiveBlocksPerMultiprocessor(d.syms.cuOccupancyMaxActiveBlocksPerMultiprocessor, mut num_blocks, f, block_size, dyn_smem)
+}
+pub fn cuOccupancyMaxPotentialBlockSize(d: Driver, mut min_grid: i32, mut block_size: i32, f: u64, block_to_smem: u64, dyn_smem: u64, block_limit: i32) -> i32 needs { CuCall } {
+    CuCall.cuOccupancyMaxPotentialBlockSize(d.syms.cuOccupancyMaxPotentialBlockSize, mut min_grid, mut block_size, f, block_to_smem, dyn_smem, block_limit)
+}
+pub fn cuOccupancyAvailableDynamicSMemPerBlock(d: Driver, mut dyn_smem: u64, f: u64, num_blocks: i32, block_size: i32) -> i32 needs { CuCall } {
+    CuCall.cuOccupancyAvailableDynamicSMemPerBlock(d.syms.cuOccupancyAvailableDynamicSMemPerBlock, mut dyn_smem, f, num_blocks, block_size)
+}
+pub fn cuStreamCreateWithPriority(d: Driver, mut stream: u64, flags: u32, priority: i32) -> i32 needs { CuCall } {
+    CuCall.cuStreamCreateWithPriority(d.syms.cuStreamCreateWithPriority, mut stream, flags, priority)
+}
+pub fn cuStreamDestroy_v2(d: Driver, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuStreamDestroy_v2(d.syms.cuStreamDestroy_v2, stream)
+}
+pub fn cuStreamSynchronize(d: Driver, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuStreamSynchronize(d.syms.cuStreamSynchronize, stream)
+}
+pub fn cuStreamQuery(d: Driver, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuStreamQuery(d.syms.cuStreamQuery, stream)
+}
+pub fn cuStreamWaitEvent(d: Driver, stream: u64, event: u64, flags: u32) -> i32 needs { CuCall } {
+    CuCall.cuStreamWaitEvent(d.syms.cuStreamWaitEvent, stream, event, flags)
+}
+pub fn cuStreamGetFlags(d: Driver, stream: u64, mut flags: u32) -> i32 needs { CuCall } {
+    CuCall.cuStreamGetFlags(d.syms.cuStreamGetFlags, stream, mut flags)
+}
+pub fn cuStreamGetPriority(d: Driver, stream: u64, mut priority: i32) -> i32 needs { CuCall } {
+    CuCall.cuStreamGetPriority(d.syms.cuStreamGetPriority, stream, mut priority)
+}
+pub fn cuEventCreate(d: Driver, mut event: u64, flags: u32) -> i32 needs { CuCall } {
+    CuCall.cuEventCreate(d.syms.cuEventCreate, mut event, flags)
+}
+pub fn cuEventDestroy_v2(d: Driver, event: u64) -> i32 needs { CuCall } {
+    CuCall.cuEventDestroy_v2(d.syms.cuEventDestroy_v2, event)
+}
+pub fn cuEventRecord(d: Driver, event: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuEventRecord(d.syms.cuEventRecord, event, stream)
+}
+pub fn cuEventQuery(d: Driver, event: u64) -> i32 needs { CuCall } {
+    CuCall.cuEventQuery(d.syms.cuEventQuery, event)
+}
+pub fn cuEventSynchronize(d: Driver, event: u64) -> i32 needs { CuCall } {
+    CuCall.cuEventSynchronize(d.syms.cuEventSynchronize, event)
+}
+pub fn cuEventElapsedTime(d: Driver, mut ms: f32, start: u64, end: u64) -> i32 needs { CuCall } {
+    CuCall.cuEventElapsedTime(d.syms.cuEventElapsedTime, mut ms, start, end)
+}
+pub fn cuMemAlloc_v2(d: Driver, mut dptr: u64, bytes: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemAlloc_v2(d.syms.cuMemAlloc_v2, mut dptr, bytes)
+}
+pub fn cuMemFree_v2(d: Driver, dptr: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemFree_v2(d.syms.cuMemFree_v2, dptr)
+}
+pub fn cuMemAllocAsync(d: Driver, mut dptr: u64, bytes: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemAllocAsync(d.syms.cuMemAllocAsync, mut dptr, bytes, stream)
+}
+pub fn cuMemFreeAsync(d: Driver, dptr: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemFreeAsync(d.syms.cuMemFreeAsync, dptr, stream)
+}
+pub fn cuMemAllocManaged(d: Driver, mut dptr: u64, bytes: u64, flags: u32) -> i32 needs { CuCall } {
+    CuCall.cuMemAllocManaged(d.syms.cuMemAllocManaged, mut dptr, bytes, flags)
+}
+pub fn cuMemAllocHost_v2(d: Driver, mut pp: u64, bytes: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemAllocHost_v2(d.syms.cuMemAllocHost_v2, mut pp, bytes)
+}
+pub fn cuMemFreeHost(d: Driver, pp: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemFreeHost(d.syms.cuMemFreeHost, pp)
+}
+pub fn cuMemAllocPitch_v2(d: Driver, mut dptr: u64, mut pitch: u64, width_bytes: u64, height: u64, elem_bytes: u32) -> i32 needs { CuCall } {
+    CuCall.cuMemAllocPitch_v2(d.syms.cuMemAllocPitch_v2, mut dptr, mut pitch, width_bytes, height, elem_bytes)
+}
+pub fn cuMemGetInfo_v2(d: Driver, mut free_bytes: u64, mut total: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemGetInfo_v2(d.syms.cuMemGetInfo_v2, mut free_bytes, mut total)
+}
+pub fn cuMemcpyHtoD_v2(d: Driver, dst: u64, src: [u8], bytes: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyHtoD_v2(d.syms.cuMemcpyHtoD_v2, dst, src, bytes)
+}
+pub fn cuMemcpyDtoH_v2(d: Driver, mut dst: [u8], src: u64, bytes: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyDtoH_v2(d.syms.cuMemcpyDtoH_v2, mut dst, src, bytes)
+}
+pub fn cuMemcpyHtoDAsync_v2(d: Driver, dst: u64, src: [u8], bytes: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyHtoDAsync_v2(d.syms.cuMemcpyHtoDAsync_v2, dst, src, bytes, stream)
+}
+pub fn cuMemcpyDtoHAsync_v2(d: Driver, mut dst: [u8], src: u64, bytes: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyDtoHAsync_v2(d.syms.cuMemcpyDtoHAsync_v2, mut dst, src, bytes, stream)
+}
+pub fn cuMemcpyDtoD_v2(d: Driver, dst: u64, src: u64, bytes: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyDtoD_v2(d.syms.cuMemcpyDtoD_v2, dst, src, bytes)
+}
+pub fn cuMemcpyDtoDAsync_v2(d: Driver, dst: u64, src: u64, bytes: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyDtoDAsync_v2(d.syms.cuMemcpyDtoDAsync_v2, dst, src, bytes, stream)
+}
+pub fn cuMemcpy2D_v2(d: Driver, copy: CUDA_MEMCPY2D) -> i32 needs { CuCall } {
+    CuCall.cuMemcpy2D_v2(d.syms.cuMemcpy2D_v2, copy)
+}
+pub fn cuMemsetD8_v2(d: Driver, dst: u64, value: u8, n: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemsetD8_v2(d.syms.cuMemsetD8_v2, dst, value, n)
+}
+pub fn cuMemsetD16_v2(d: Driver, dst: u64, value: u16, n: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemsetD16_v2(d.syms.cuMemsetD16_v2, dst, value, n)
+}
+pub fn cuMemsetD32_v2(d: Driver, dst: u64, value: u32, n: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemsetD32_v2(d.syms.cuMemsetD32_v2, dst, value, n)
+}
+pub fn cuMemsetD8Async(d: Driver, dst: u64, value: u8, n: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemsetD8Async(d.syms.cuMemsetD8Async, dst, value, n, stream)
+}
+pub fn cuMemsetD16Async(d: Driver, dst: u64, value: u16, n: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemsetD16Async(d.syms.cuMemsetD16Async, dst, value, n, stream)
+}
+pub fn cuMemsetD32Async(d: Driver, dst: u64, value: u32, n: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemsetD32Async(d.syms.cuMemsetD32Async, dst, value, n, stream)
+}
+pub fn cuMemAdvise_v2(d: Driver, dptr: u64, count: u64, advice: i32, loc: CUmemLocation) -> i32 needs { CuCall } {
+    CuCall.cuMemAdvise_v2(d.syms.cuMemAdvise_v2, dptr, count, advice, move loc)
+}
+pub fn cuMemPrefetchAsync_v2(d: Driver, dptr: u64, count: u64, loc: CUmemLocation, flags: u32, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemPrefetchAsync_v2(d.syms.cuMemPrefetchAsync_v2, dptr, count, move loc, flags, stream)
+}
+pub fn cuLinkCreate_v2(d: Driver, num_options: u32, options: [i32], values: [u64], mut state: u64) -> i32 needs { CuCall } {
+    CuCall.cuLinkCreate_v2(d.syms.cuLinkCreate_v2, num_options, options, values, mut state)
+}
+pub fn cuLinkAddData_v2(d: Driver, state: u64, kind: i32, data: [u8], size: u64, name: std.ffi.CStr, num_options: u32, options: [i32], values: [u64]) -> i32 needs { CuCall } {
+    CuCall.cuLinkAddData_v2(d.syms.cuLinkAddData_v2, state, kind, data, size, name, num_options, options, values)
+}
+pub fn cuLinkComplete(d: Driver, state: u64, mut cubin: u64, mut size: u64) -> i32 needs { CuCall } {
+    CuCall.cuLinkComplete(d.syms.cuLinkComplete, state, mut cubin, mut size)
+}
+pub fn cuLinkDestroy(d: Driver, state: u64) -> i32 needs { CuCall } {
+    CuCall.cuLinkDestroy(d.syms.cuLinkDestroy, state)
+}
+pub fn cuCtxCreate_v2(d: Driver, mut ctx: u64, flags: u32, dev: i32) -> i32 needs { CuCall } {
+    CuCall.cuCtxCreate_v2(d.syms.cuCtxCreate_v2, mut ctx, flags, dev)
+}
+pub fn cuGraphCreate(d: Driver, mut graph: u64, flags: u32) -> i32 needs { CuCall } {
+    CuCall.cuGraphCreate(d.syms.cuGraphCreate, mut graph, flags)
+}
+pub fn cuGraphDestroy(d: Driver, graph: u64) -> i32 needs { CuCall } {
+    CuCall.cuGraphDestroy(d.syms.cuGraphDestroy, graph)
+}
+pub fn cuGraphAddKernelNode(d: Driver, mut node: u64, graph: u64, deps: u64, num_deps: u64, params: CUDA_KERNEL_NODE_PARAMS) -> i32 needs { CuCall } {
+    CuCall.cuGraphAddKernelNode(d.syms.cuGraphAddKernelNode, mut node, graph, deps, num_deps, params)
+}
+pub fn cuGraphInstantiate(d: Driver, mut exec: u64, graph: u64, flags: u64) -> i32 needs { CuCall } {
+    CuCall.cuGraphInstantiate(d.syms.cuGraphInstantiate, mut exec, graph, flags)
+}
+pub fn cuGraphExecDestroy(d: Driver, exec: u64) -> i32 needs { CuCall } {
+    CuCall.cuGraphExecDestroy(d.syms.cuGraphExecDestroy, exec)
+}
+pub fn cuGraphLaunch(d: Driver, exec: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuGraphLaunch(d.syms.cuGraphLaunch, exec, stream)
+}
+pub fn cuGraphGetNodes(d: Driver, graph: u64, nodes: Option<[u64]>, mut num: u64) -> i32 needs { CuCall } {
+    CuCall.cuGraphGetNodes(d.syms.cuGraphGetNodes, graph, nodes, mut num)
+}
+pub fn cuGraphNodeGetType(d: Driver, node: u64, mut kind: i32) -> i32 needs { CuCall } {
+    CuCall.cuGraphNodeGetType(d.syms.cuGraphNodeGetType, node, mut kind)
+}
+pub fn cuGraphKernelNodeGetParams(d: Driver, node: u64, mut params: [u64]) -> i32 needs { CuCall } {
+    CuCall.cuGraphKernelNodeGetParams(d.syms.cuGraphKernelNodeGetParams, node, mut params)
+}
+pub fn cuGraphDebugDotPrint(d: Driver, graph: u64, path: std.ffi.CStr, flags: u32) -> i32 needs { CuCall } {
+    CuCall.cuGraphDebugDotPrint(d.syms.cuGraphDebugDotPrint, graph, path, flags)
+}
+pub fn cuArray3DCreate_v2(d: Driver, mut handle: u64, desc: CUDA_ARRAY3D_DESCRIPTOR) -> i32 needs { CuCall } {
+    CuCall.cuArray3DCreate_v2(d.syms.cuArray3DCreate_v2, mut handle, desc)
+}
+pub fn cuArray3DGetDescriptor_v2(d: Driver, mut desc: [u64], handle: u64) -> i32 needs { CuCall } {
+    CuCall.cuArray3DGetDescriptor_v2(d.syms.cuArray3DGetDescriptor_v2, mut desc, handle)
+}
+pub fn cuArrayDestroy(d: Driver, handle: u64) -> i32 needs { CuCall } {
+    CuCall.cuArrayDestroy(d.syms.cuArrayDestroy, handle)
+}
+pub fn cuMemcpyHtoA_v2(d: Driver, array: u64, offset: u64, src: [u8], bytes: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyHtoA_v2(d.syms.cuMemcpyHtoA_v2, array, offset, src, bytes)
+}
+pub fn cuMemcpyAtoH_v2(d: Driver, mut dst: [u8], array: u64, src_offset: u64, bytes: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyAtoH_v2(d.syms.cuMemcpyAtoH_v2, mut dst, array, src_offset, bytes)
+}
+pub fn cuTexObjectCreate(d: Driver, mut tex: u64, res: [u64], tex_desc: [u64], view_desc: u64) -> i32 needs { CuCall } {
+    CuCall.cuTexObjectCreate(d.syms.cuTexObjectCreate, mut tex, res, tex_desc, view_desc)
+}
+pub fn cuTexObjectDestroy(d: Driver, tex: u64) -> i32 needs { CuCall } {
+    CuCall.cuTexObjectDestroy(d.syms.cuTexObjectDestroy, tex)
+}
+pub fn cuTexObjectGetResourceDesc(d: Driver, mut res: [u64], tex: u64) -> i32 needs { CuCall } {
+    CuCall.cuTexObjectGetResourceDesc(d.syms.cuTexObjectGetResourceDesc, mut res, tex)
+}
+pub fn cuSurfObjectCreate(d: Driver, mut surf: u64, res: [u64]) -> i32 needs { CuCall } {
+    CuCall.cuSurfObjectCreate(d.syms.cuSurfObjectCreate, mut surf, res)
+}
+pub fn cuSurfObjectDestroy(d: Driver, surf: u64) -> i32 needs { CuCall } {
+    CuCall.cuSurfObjectDestroy(d.syms.cuSurfObjectDestroy, surf)
+}
+pub fn cuSurfObjectGetResourceDesc(d: Driver, mut res: [u64], surf: u64) -> i32 needs { CuCall } {
+    CuCall.cuSurfObjectGetResourceDesc(d.syms.cuSurfObjectGetResourceDesc, mut res, surf)
+}
+pub fn cuMemcpyHtoD_v2_u16(d: Driver, dst: u64, src: [u16], bytes: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyHtoD_v2_u16(d.syms.cuMemcpyHtoD_v2, dst, src, bytes)
+}
+pub fn cuMemcpyHtoD_v2_u32(d: Driver, dst: u64, src: [u32], bytes: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyHtoD_v2_u32(d.syms.cuMemcpyHtoD_v2, dst, src, bytes)
+}
+pub fn cuMemcpyHtoD_v2_u64(d: Driver, dst: u64, src: [u64], bytes: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyHtoD_v2_u64(d.syms.cuMemcpyHtoD_v2, dst, src, bytes)
+}
+pub fn cuMemcpyHtoD_v2_i32(d: Driver, dst: u64, src: [i32], bytes: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyHtoD_v2_i32(d.syms.cuMemcpyHtoD_v2, dst, src, bytes)
+}
+pub fn cuMemcpyHtoD_v2_f32(d: Driver, dst: u64, src: [f32], bytes: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyHtoD_v2_f32(d.syms.cuMemcpyHtoD_v2, dst, src, bytes)
+}
+pub fn cuMemcpyHtoD_v2_f64(d: Driver, dst: u64, src: [f64], bytes: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyHtoD_v2_f64(d.syms.cuMemcpyHtoD_v2, dst, src, bytes)
+}
+pub fn cuMemcpyDtoH_v2_u16(d: Driver, mut dst: [u16], src: u64, bytes: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyDtoH_v2_u16(d.syms.cuMemcpyDtoH_v2, mut dst, src, bytes)
+}
+pub fn cuMemcpyDtoH_v2_u32(d: Driver, mut dst: [u32], src: u64, bytes: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyDtoH_v2_u32(d.syms.cuMemcpyDtoH_v2, mut dst, src, bytes)
+}
+pub fn cuMemcpyDtoH_v2_u64(d: Driver, mut dst: [u64], src: u64, bytes: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyDtoH_v2_u64(d.syms.cuMemcpyDtoH_v2, mut dst, src, bytes)
+}
+pub fn cuMemcpyDtoH_v2_i32(d: Driver, mut dst: [i32], src: u64, bytes: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyDtoH_v2_i32(d.syms.cuMemcpyDtoH_v2, mut dst, src, bytes)
+}
+pub fn cuMemcpyDtoH_v2_f32(d: Driver, mut dst: [f32], src: u64, bytes: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyDtoH_v2_f32(d.syms.cuMemcpyDtoH_v2, mut dst, src, bytes)
+}
+pub fn cuMemcpyDtoH_v2_f64(d: Driver, mut dst: [f64], src: u64, bytes: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyDtoH_v2_f64(d.syms.cuMemcpyDtoH_v2, mut dst, src, bytes)
+}
+pub fn cuMemcpyHtoDAsync_v2_u16(d: Driver, dst: u64, src: [u16], bytes: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyHtoDAsync_v2_u16(d.syms.cuMemcpyHtoDAsync_v2, dst, src, bytes, stream)
+}
+pub fn cuMemcpyHtoDAsync_v2_u32(d: Driver, dst: u64, src: [u32], bytes: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyHtoDAsync_v2_u32(d.syms.cuMemcpyHtoDAsync_v2, dst, src, bytes, stream)
+}
+pub fn cuMemcpyHtoDAsync_v2_u64(d: Driver, dst: u64, src: [u64], bytes: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyHtoDAsync_v2_u64(d.syms.cuMemcpyHtoDAsync_v2, dst, src, bytes, stream)
+}
+pub fn cuMemcpyHtoDAsync_v2_i32(d: Driver, dst: u64, src: [i32], bytes: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyHtoDAsync_v2_i32(d.syms.cuMemcpyHtoDAsync_v2, dst, src, bytes, stream)
+}
+pub fn cuMemcpyHtoDAsync_v2_f32(d: Driver, dst: u64, src: [f32], bytes: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyHtoDAsync_v2_f32(d.syms.cuMemcpyHtoDAsync_v2, dst, src, bytes, stream)
+}
+pub fn cuMemcpyHtoDAsync_v2_f64(d: Driver, dst: u64, src: [f64], bytes: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyHtoDAsync_v2_f64(d.syms.cuMemcpyHtoDAsync_v2, dst, src, bytes, stream)
+}
+pub fn cuMemcpyDtoHAsync_v2_u16(d: Driver, mut dst: [u16], src: u64, bytes: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyDtoHAsync_v2_u16(d.syms.cuMemcpyDtoHAsync_v2, mut dst, src, bytes, stream)
+}
+pub fn cuMemcpyDtoHAsync_v2_u32(d: Driver, mut dst: [u32], src: u64, bytes: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyDtoHAsync_v2_u32(d.syms.cuMemcpyDtoHAsync_v2, mut dst, src, bytes, stream)
+}
+pub fn cuMemcpyDtoHAsync_v2_u64(d: Driver, mut dst: [u64], src: u64, bytes: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyDtoHAsync_v2_u64(d.syms.cuMemcpyDtoHAsync_v2, mut dst, src, bytes, stream)
+}
+pub fn cuMemcpyDtoHAsync_v2_i32(d: Driver, mut dst: [i32], src: u64, bytes: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyDtoHAsync_v2_i32(d.syms.cuMemcpyDtoHAsync_v2, mut dst, src, bytes, stream)
+}
+pub fn cuMemcpyDtoHAsync_v2_f32(d: Driver, mut dst: [f32], src: u64, bytes: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyDtoHAsync_v2_f32(d.syms.cuMemcpyDtoHAsync_v2, mut dst, src, bytes, stream)
+}
+pub fn cuMemcpyDtoHAsync_v2_f64(d: Driver, mut dst: [f64], src: u64, bytes: u64, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemcpyDtoHAsync_v2_f64(d.syms.cuMemcpyDtoHAsync_v2, mut dst, src, bytes, stream)
+}
+
+/// Resolves every field of `Symbols` with `GetProcAddress` (eagerly, fail-closed).
+/// On a missing symbol `require_sym` frees the module and returns `Error.MissingSymbol`.
+pub fn resolve_symbols(hmod: u64) -> Symbols needs { WinKernel } fails { cuda.error.Error } {
+    Symbols {
+        cuInit: require_sym(hmod, c"cuInit", "cuInit")?
+        cuDriverGetVersion: require_sym(hmod, c"cuDriverGetVersion", "cuDriverGetVersion")?
+        cuGetErrorName: require_sym(hmod, c"cuGetErrorName", "cuGetErrorName")?
+        cuGetErrorString: require_sym(hmod, c"cuGetErrorString", "cuGetErrorString")?
+        cuDeviceGetCount: require_sym(hmod, c"cuDeviceGetCount", "cuDeviceGetCount")?
+        cuDeviceGet: require_sym(hmod, c"cuDeviceGet", "cuDeviceGet")?
+        cuDeviceGetName: require_sym(hmod, c"cuDeviceGetName", "cuDeviceGetName")?
+        cuDeviceTotalMem_v2: require_sym(hmod, c"cuDeviceTotalMem_v2", "cuDeviceTotalMem_v2")?
+        cuDeviceGetUuid: require_sym(hmod, c"cuDeviceGetUuid", "cuDeviceGetUuid")?
+        cuDeviceGetAttribute: require_sym(hmod, c"cuDeviceGetAttribute", "cuDeviceGetAttribute")?
+        cuCtxCreate_v4: require_sym(hmod, c"cuCtxCreate_v4", "cuCtxCreate_v4")?
+        cuCtxDestroy_v2: require_sym(hmod, c"cuCtxDestroy_v2", "cuCtxDestroy_v2")?
+        cuCtxSetCurrent: require_sym(hmod, c"cuCtxSetCurrent", "cuCtxSetCurrent")?
+        cuCtxGetCurrent: require_sym(hmod, c"cuCtxGetCurrent", "cuCtxGetCurrent")?
+        cuCtxPushCurrent_v2: require_sym(hmod, c"cuCtxPushCurrent_v2", "cuCtxPushCurrent_v2")?
+        cuCtxPopCurrent_v2: require_sym(hmod, c"cuCtxPopCurrent_v2", "cuCtxPopCurrent_v2")?
+        cuCtxSynchronize: require_sym(hmod, c"cuCtxSynchronize", "cuCtxSynchronize")?
+        cuCtxGetDevice: require_sym(hmod, c"cuCtxGetDevice", "cuCtxGetDevice")?
+        cuCtxGetFlags: require_sym(hmod, c"cuCtxGetFlags", "cuCtxGetFlags")?
+        cuCtxGetApiVersion: require_sym(hmod, c"cuCtxGetApiVersion", "cuCtxGetApiVersion")?
+        cuCtxSetCacheConfig: require_sym(hmod, c"cuCtxSetCacheConfig", "cuCtxSetCacheConfig")?
+        cuCtxGetCacheConfig: require_sym(hmod, c"cuCtxGetCacheConfig", "cuCtxGetCacheConfig")?
+        cuCtxSetSharedMemConfig: require_sym(hmod, c"cuCtxSetSharedMemConfig", "cuCtxSetSharedMemConfig")?
+        cuCtxGetSharedMemConfig: require_sym(hmod, c"cuCtxGetSharedMemConfig", "cuCtxGetSharedMemConfig")?
+        cuCtxSetLimit: require_sym(hmod, c"cuCtxSetLimit", "cuCtxSetLimit")?
+        cuCtxGetLimit: require_sym(hmod, c"cuCtxGetLimit", "cuCtxGetLimit")?
+        cuCtxGetStreamPriorityRange: require_sym(hmod, c"cuCtxGetStreamPriorityRange", "cuCtxGetStreamPriorityRange")?
+        cuDevicePrimaryCtxRetain: require_sym(hmod, c"cuDevicePrimaryCtxRetain", "cuDevicePrimaryCtxRetain")?
+        cuDevicePrimaryCtxRelease_v2: require_sym(hmod, c"cuDevicePrimaryCtxRelease_v2", "cuDevicePrimaryCtxRelease_v2")?
+        cuDevicePrimaryCtxReset_v2: require_sym(hmod, c"cuDevicePrimaryCtxReset_v2", "cuDevicePrimaryCtxReset_v2")?
+        cuDevicePrimaryCtxSetFlags_v2: require_sym(hmod, c"cuDevicePrimaryCtxSetFlags_v2", "cuDevicePrimaryCtxSetFlags_v2")?
+        cuModuleLoadData: require_sym(hmod, c"cuModuleLoadData", "cuModuleLoadData")?
+        cuModuleLoadDataEx: require_sym(hmod, c"cuModuleLoadDataEx", "cuModuleLoadDataEx")?
+        cuModuleGetFunction: require_sym(hmod, c"cuModuleGetFunction", "cuModuleGetFunction")?
+        cuModuleGetGlobal_v2: require_sym(hmod, c"cuModuleGetGlobal_v2", "cuModuleGetGlobal_v2")?
+        cuModuleUnload: require_sym(hmod, c"cuModuleUnload", "cuModuleUnload")?
+        cuLaunchKernel: require_sym(hmod, c"cuLaunchKernel", "cuLaunchKernel")?
+        cuFuncGetAttribute: require_sym(hmod, c"cuFuncGetAttribute", "cuFuncGetAttribute")?
+        cuFuncSetCacheConfig: require_sym(hmod, c"cuFuncSetCacheConfig", "cuFuncSetCacheConfig")?
+        cuFuncSetSharedMemConfig: require_sym(hmod, c"cuFuncSetSharedMemConfig", "cuFuncSetSharedMemConfig")?
+        cuOccupancyMaxActiveBlocksPerMultiprocessor: require_sym(hmod, c"cuOccupancyMaxActiveBlocksPerMultiprocessor", "cuOccupancyMaxActiveBlocksPerMultiprocessor")?
+        cuOccupancyMaxPotentialBlockSize: require_sym(hmod, c"cuOccupancyMaxPotentialBlockSize", "cuOccupancyMaxPotentialBlockSize")?
+        cuOccupancyAvailableDynamicSMemPerBlock: require_sym(hmod, c"cuOccupancyAvailableDynamicSMemPerBlock", "cuOccupancyAvailableDynamicSMemPerBlock")?
+        cuStreamCreateWithPriority: require_sym(hmod, c"cuStreamCreateWithPriority", "cuStreamCreateWithPriority")?
+        cuStreamDestroy_v2: require_sym(hmod, c"cuStreamDestroy_v2", "cuStreamDestroy_v2")?
+        cuStreamSynchronize: require_sym(hmod, c"cuStreamSynchronize", "cuStreamSynchronize")?
+        cuStreamQuery: require_sym(hmod, c"cuStreamQuery", "cuStreamQuery")?
+        cuStreamWaitEvent: require_sym(hmod, c"cuStreamWaitEvent", "cuStreamWaitEvent")?
+        cuStreamGetFlags: require_sym(hmod, c"cuStreamGetFlags", "cuStreamGetFlags")?
+        cuStreamGetPriority: require_sym(hmod, c"cuStreamGetPriority", "cuStreamGetPriority")?
+        cuEventCreate: require_sym(hmod, c"cuEventCreate", "cuEventCreate")?
+        cuEventDestroy_v2: require_sym(hmod, c"cuEventDestroy_v2", "cuEventDestroy_v2")?
+        cuEventRecord: require_sym(hmod, c"cuEventRecord", "cuEventRecord")?
+        cuEventQuery: require_sym(hmod, c"cuEventQuery", "cuEventQuery")?
+        cuEventSynchronize: require_sym(hmod, c"cuEventSynchronize", "cuEventSynchronize")?
+        cuEventElapsedTime: require_sym(hmod, c"cuEventElapsedTime", "cuEventElapsedTime")?
+        cuMemAlloc_v2: require_sym(hmod, c"cuMemAlloc_v2", "cuMemAlloc_v2")?
+        cuMemFree_v2: require_sym(hmod, c"cuMemFree_v2", "cuMemFree_v2")?
+        cuMemAllocAsync: require_sym(hmod, c"cuMemAllocAsync", "cuMemAllocAsync")?
+        cuMemFreeAsync: require_sym(hmod, c"cuMemFreeAsync", "cuMemFreeAsync")?
+        cuMemAllocManaged: require_sym(hmod, c"cuMemAllocManaged", "cuMemAllocManaged")?
+        cuMemAllocHost_v2: require_sym(hmod, c"cuMemAllocHost_v2", "cuMemAllocHost_v2")?
+        cuMemFreeHost: require_sym(hmod, c"cuMemFreeHost", "cuMemFreeHost")?
+        cuMemAllocPitch_v2: require_sym(hmod, c"cuMemAllocPitch_v2", "cuMemAllocPitch_v2")?
+        cuMemGetInfo_v2: require_sym(hmod, c"cuMemGetInfo_v2", "cuMemGetInfo_v2")?
+        cuMemcpyHtoD_v2: require_sym(hmod, c"cuMemcpyHtoD_v2", "cuMemcpyHtoD_v2")?
+        cuMemcpyDtoH_v2: require_sym(hmod, c"cuMemcpyDtoH_v2", "cuMemcpyDtoH_v2")?
+        cuMemcpyHtoDAsync_v2: require_sym(hmod, c"cuMemcpyHtoDAsync_v2", "cuMemcpyHtoDAsync_v2")?
+        cuMemcpyDtoHAsync_v2: require_sym(hmod, c"cuMemcpyDtoHAsync_v2", "cuMemcpyDtoHAsync_v2")?
+        cuMemcpyDtoD_v2: require_sym(hmod, c"cuMemcpyDtoD_v2", "cuMemcpyDtoD_v2")?
+        cuMemcpyDtoDAsync_v2: require_sym(hmod, c"cuMemcpyDtoDAsync_v2", "cuMemcpyDtoDAsync_v2")?
+        cuMemcpy2D_v2: require_sym(hmod, c"cuMemcpy2D_v2", "cuMemcpy2D_v2")?
+        cuMemsetD8_v2: require_sym(hmod, c"cuMemsetD8_v2", "cuMemsetD8_v2")?
+        cuMemsetD16_v2: require_sym(hmod, c"cuMemsetD16_v2", "cuMemsetD16_v2")?
+        cuMemsetD32_v2: require_sym(hmod, c"cuMemsetD32_v2", "cuMemsetD32_v2")?
+        cuMemsetD8Async: require_sym(hmod, c"cuMemsetD8Async", "cuMemsetD8Async")?
+        cuMemsetD16Async: require_sym(hmod, c"cuMemsetD16Async", "cuMemsetD16Async")?
+        cuMemsetD32Async: require_sym(hmod, c"cuMemsetD32Async", "cuMemsetD32Async")?
+        cuMemAdvise_v2: require_sym(hmod, c"cuMemAdvise_v2", "cuMemAdvise_v2")?
+        cuMemPrefetchAsync_v2: require_sym(hmod, c"cuMemPrefetchAsync_v2", "cuMemPrefetchAsync_v2")?
+        cuLinkCreate_v2: require_sym(hmod, c"cuLinkCreate_v2", "cuLinkCreate_v2")?
+        cuLinkAddData_v2: require_sym(hmod, c"cuLinkAddData_v2", "cuLinkAddData_v2")?
+        cuLinkComplete: require_sym(hmod, c"cuLinkComplete", "cuLinkComplete")?
+        cuLinkDestroy: require_sym(hmod, c"cuLinkDestroy", "cuLinkDestroy")?
+        cuCtxCreate_v2: require_sym(hmod, c"cuCtxCreate_v2", "cuCtxCreate_v2")?
+        cuGraphCreate: require_sym(hmod, c"cuGraphCreate", "cuGraphCreate")?
+        cuGraphDestroy: require_sym(hmod, c"cuGraphDestroy", "cuGraphDestroy")?
+        cuGraphAddKernelNode: require_sym(hmod, c"cuGraphAddKernelNode", "cuGraphAddKernelNode")?
+        cuGraphInstantiate: require_sym(hmod, c"cuGraphInstantiate", "cuGraphInstantiate")?
+        cuGraphExecDestroy: require_sym(hmod, c"cuGraphExecDestroy", "cuGraphExecDestroy")?
+        cuGraphLaunch: require_sym(hmod, c"cuGraphLaunch", "cuGraphLaunch")?
+        cuGraphGetNodes: require_sym(hmod, c"cuGraphGetNodes", "cuGraphGetNodes")?
+        cuGraphNodeGetType: require_sym(hmod, c"cuGraphNodeGetType", "cuGraphNodeGetType")?
+        cuGraphKernelNodeGetParams: require_sym(hmod, c"cuGraphKernelNodeGetParams", "cuGraphKernelNodeGetParams")?
+        cuGraphDebugDotPrint: require_sym(hmod, c"cuGraphDebugDotPrint", "cuGraphDebugDotPrint")?
+        cuArray3DCreate_v2: require_sym(hmod, c"cuArray3DCreate_v2", "cuArray3DCreate_v2")?
+        cuArray3DGetDescriptor_v2: require_sym(hmod, c"cuArray3DGetDescriptor_v2", "cuArray3DGetDescriptor_v2")?
+        cuArrayDestroy: require_sym(hmod, c"cuArrayDestroy", "cuArrayDestroy")?
+        cuMemcpyHtoA_v2: require_sym(hmod, c"cuMemcpyHtoA_v2", "cuMemcpyHtoA_v2")?
+        cuMemcpyAtoH_v2: require_sym(hmod, c"cuMemcpyAtoH_v2", "cuMemcpyAtoH_v2")?
+        cuTexObjectCreate: require_sym(hmod, c"cuTexObjectCreate", "cuTexObjectCreate")?
+        cuTexObjectDestroy: require_sym(hmod, c"cuTexObjectDestroy", "cuTexObjectDestroy")?
+        cuTexObjectGetResourceDesc: require_sym(hmod, c"cuTexObjectGetResourceDesc", "cuTexObjectGetResourceDesc")?
+        cuSurfObjectCreate: require_sym(hmod, c"cuSurfObjectCreate", "cuSurfObjectCreate")?
+        cuSurfObjectDestroy: require_sym(hmod, c"cuSurfObjectDestroy", "cuSurfObjectDestroy")?
+        cuSurfObjectGetResourceDesc: require_sym(hmod, c"cuSurfObjectGetResourceDesc", "cuSurfObjectGetResourceDesc")?
+    }
+}
+
+/// `CUmemLocation` (cuda.h, CUmemLocation_st): 8 bytes, passed by value to `cuMemAdvise_v2` /
+/// `cuMemPrefetchAsync_v2`.
+@derive(Copy, Eq)
+@repr(C)
+pub struct CUmemLocation {
+    pub kind: u32
+    pub id: i32
+}
+
+/// `CUDA_MEMCPY2D` (cuda.h, CUDA_MEMCPY2D_st): 128 bytes on x86-64 (offsets 0..120).
+@repr(C)
+pub struct CUDA_MEMCPY2D {
+    pub src_x_in_bytes: u64
+    pub src_y: u64
+    pub src_memory_type: u32
+    pub src_host: u64
+    pub src_device: u64
+    pub src_array: u64
+    pub src_pitch: u64
+    pub dst_x_in_bytes: u64
+    pub dst_y: u64
+    pub dst_memory_type: u32
+    pub dst_host: u64
+    pub dst_device: u64
+    pub dst_array: u64
+    pub dst_pitch: u64
+    pub width_in_bytes: u64
+    pub height: u64
+}
+
+/// `CUDA_KERNEL_NODE_PARAMS` (cuda.h, CUDA_KERNEL_NODE_PARAMS_v2_st): 72 bytes on x86-64.
+@repr(C)
+pub struct CUDA_KERNEL_NODE_PARAMS {
+    pub func: u64
+    pub grid_x: u32
+    pub grid_y: u32
+    pub grid_z: u32
+    pub block_x: u32
+    pub block_y: u32
+    pub block_z: u32
+    pub shared_mem: u32
+    pub kernel_params: u64
+    pub extra: u64
+    pub kern: u64
+    pub ctx: u64
+}
+
+/// `CUDA_ARRAY3D_DESCRIPTOR` (cuda.h, CUDA_ARRAY3D_DESCRIPTOR_v2): 40 bytes on x86-64.
+@derive(Copy)
+@repr(C)
+pub struct CUDA_ARRAY3D_DESCRIPTOR {
+    pub width: u64
+    pub height: u64
+    pub depth: u64
+    pub format: u32
+    pub num_channels: u32
+    pub flags: u32
+}
+
+// ---- constants (cuda.h 13.0.96) ----
+pub const CU_CTX_SCHED_AUTO: u32 = 0u32
+pub const CU_CTX_SCHED_SPIN: u32 = 1u32
+pub const CU_CTX_SCHED_YIELD: u32 = 2u32
+pub const CU_CTX_SCHED_BLOCKING_SYNC: u32 = 4u32
+pub const CU_CTX_MAP_HOST: u32 = 8u32
+pub const CU_CTX_LMEM_RESIZE_TO_MAX: u32 = 16u32
+pub const CU_STREAM_DEFAULT: u32 = 0u32
+pub const CU_STREAM_NON_BLOCKING: u32 = 1u32
+pub const CU_EVENT_DEFAULT: u32 = 0u32
+pub const CU_EVENT_BLOCKING_SYNC: u32 = 1u32
+pub const CU_EVENT_DISABLE_TIMING: u32 = 2u32
+pub const CU_EVENT_INTERPROCESS: u32 = 4u32
+pub const CU_FUNC_CACHE_PREFER_NONE: u32 = 0u32
+pub const CU_FUNC_CACHE_PREFER_SHARED: u32 = 1u32
+pub const CU_FUNC_CACHE_PREFER_L1: u32 = 2u32
+pub const CU_FUNC_CACHE_PREFER_EQUAL: u32 = 3u32
+pub const CU_SHARED_MEM_CONFIG_DEFAULT_BANK_SIZE: u32 = 0u32
+pub const CU_SHARED_MEM_CONFIG_FOUR_BYTE_BANK_SIZE: u32 = 1u32
+pub const CU_SHARED_MEM_CONFIG_EIGHT_BYTE_BANK_SIZE: u32 = 2u32
+pub const CU_LIMIT_STACK_SIZE: i32 = 0i32
+pub const CU_LIMIT_PRINTF_FIFO_SIZE: i32 = 1i32
+pub const CU_LIMIT_MALLOC_HEAP_SIZE: i32 = 2i32
+pub const CU_LIMIT_DEV_RUNTIME_SYNC_DEPTH: i32 = 3i32
+pub const CU_LIMIT_DEV_RUNTIME_PENDING_LAUNCH_COUNT: i32 = 4i32
+pub const CU_LIMIT_MAX_L2_FETCH_GRANULARITY: i32 = 5i32
+pub const CU_LIMIT_PERSISTING_L2_CACHE_SIZE: i32 = 6i32
+pub const CU_MEM_ADVISE_SET_READ_MOSTLY: i32 = 1i32
+pub const CU_MEM_ADVISE_UNSET_READ_MOSTLY: i32 = 2i32
+pub const CU_MEM_ADVISE_SET_PREFERRED_LOCATION: i32 = 3i32
+pub const CU_MEM_ADVISE_UNSET_PREFERRED_LOCATION: i32 = 4i32
+pub const CU_MEM_ADVISE_SET_ACCESSED_BY: i32 = 5i32
+pub const CU_MEM_ADVISE_UNSET_ACCESSED_BY: i32 = 6i32
+pub const CU_MEM_LOCATION_TYPE_DEVICE: u32 = 1u32
+pub const CU_MEM_LOCATION_TYPE_HOST: u32 = 2u32
+pub const CU_MEM_LOCATION_TYPE_HOST_NUMA: u32 = 3u32
+pub const CU_MEM_LOCATION_TYPE_HOST_NUMA_CURRENT: u32 = 4u32
+pub const CU_MEMORYTYPE_HOST: u32 = 1u32
+pub const CU_MEMORYTYPE_DEVICE: u32 = 2u32
+pub const CU_MEMORYTYPE_ARRAY: u32 = 3u32
+pub const CU_MEMORYTYPE_UNIFIED: u32 = 4u32
+pub const CU_MEM_ATTACH_GLOBAL: u32 = 1u32
+pub const CU_MEM_ATTACH_HOST: u32 = 2u32
+pub const CU_MEM_ATTACH_SINGLE: u32 = 4u32
+pub const CU_JIT_INPUT_CUBIN: i32 = 0i32
+pub const CU_JIT_INPUT_PTX: i32 = 1i32
+pub const CU_JIT_INPUT_FATBINARY: i32 = 2i32
+pub const CU_JIT_INPUT_OBJECT: i32 = 3i32
+pub const CU_JIT_INPUT_LIBRARY: i32 = 4i32
+pub const CU_JIT_MAX_REGISTERS: i32 = 0i32
+pub const CU_JIT_THREADS_PER_BLOCK: i32 = 1i32
+pub const CU_JIT_WALL_TIME: i32 = 2i32
+pub const CU_JIT_INFO_LOG_BUFFER: i32 = 3i32
+pub const CU_JIT_INFO_LOG_BUFFER_SIZE_BYTES: i32 = 4i32
+pub const CU_JIT_ERROR_LOG_BUFFER: i32 = 5i32
+pub const CU_JIT_ERROR_LOG_BUFFER_SIZE_BYTES: i32 = 6i32
+pub const CU_JIT_OPT_LEVEL: i32 = 7i32
+pub const CU_JIT_TARGET: i32 = 9i32
+pub const CU_JIT_FALLBACK_STRATEGY: i32 = 10i32
+pub const CU_JIT_GENERATE_DEBUG_INFO: i32 = 11i32
+pub const CU_JIT_LOG_VERBOSE: i32 = 12i32
+pub const CU_JIT_GENERATE_LINE_INFO: i32 = 13i32
+pub const CU_JIT_CACHE_MODE: i32 = 14i32
+pub const CUDA_SUCCESS: i32 = 0i32
+pub const CUDA_ERROR_INVALID_CONTEXT: i32 = 201i32
+pub const CUDA_ERROR_NO_BINARY_FOR_GPU: i32 = 209i32
+pub const CUDA_ERROR_NOT_FOUND: i32 = 500i32
+pub const CUDA_ERROR_NOT_READY: i32 = 600i32
+pub const CU_AD_FORMAT_UNSIGNED_INT8: u32 = 1u32
+pub const CU_AD_FORMAT_UNSIGNED_INT16: u32 = 2u32
+pub const CU_AD_FORMAT_UNSIGNED_INT32: u32 = 3u32
+pub const CU_AD_FORMAT_SIGNED_INT8: u32 = 8u32
+pub const CU_AD_FORMAT_SIGNED_INT16: u32 = 9u32
+pub const CU_AD_FORMAT_SIGNED_INT32: u32 = 10u32
+pub const CU_AD_FORMAT_HALF: u32 = 16u32
+pub const CU_AD_FORMAT_FLOAT: u32 = 32u32
+pub const CU_RESOURCE_TYPE_ARRAY: u32 = 0u32
+pub const CU_RESOURCE_TYPE_MIPMAPPED_ARRAY: u32 = 1u32
+pub const CU_RESOURCE_TYPE_LINEAR: u32 = 2u32
+pub const CU_RESOURCE_TYPE_PITCH2D: u32 = 3u32
+pub const CU_TR_ADDRESS_MODE_WRAP: u32 = 0u32
+pub const CU_TR_ADDRESS_MODE_CLAMP: u32 = 1u32
+pub const CU_TR_ADDRESS_MODE_MIRROR: u32 = 2u32
+pub const CU_TR_ADDRESS_MODE_BORDER: u32 = 3u32
+pub const CU_TR_FILTER_MODE_POINT: u32 = 0u32
+pub const CU_TR_FILTER_MODE_LINEAR: u32 = 1u32
+pub const CU_GRAPH_NODE_TYPE_KERNEL: i32 = 0i32
+pub const CU_GRAPH_NODE_TYPE_MEMCPY: i32 = 1i32
+pub const CU_GRAPH_NODE_TYPE_MEMSET: i32 = 2i32
+pub const CU_GRAPH_NODE_TYPE_HOST: i32 = 3i32
+pub const CU_GRAPH_NODE_TYPE_GRAPH: i32 = 4i32
+pub const CU_GRAPH_NODE_TYPE_EMPTY: i32 = 5i32
+pub const CU_GRAPH_NODE_TYPE_WAIT_EVENT: i32 = 6i32
+pub const CU_GRAPH_NODE_TYPE_EVENT_RECORD: i32 = 7i32
+

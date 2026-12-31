@@ -1,0 +1,100 @@
+/// Streams: `cuStreamCreateWithPriority`, `cuStreamDestroy_v2`, `cuStreamSynchronize`,
+/// `cuStreamQuery`, `cuStreamWaitEvent`, `cuStreamGetFlags`, `cuStreamGetPriority`.
+namespace cuda.stream;
+
+/// `CUstream_flags` bits (cuda.h `CUstream_flags_enum`).
+@derive(Copy, Eq)
+pub struct StreamFlags {
+    priv bits: u32
+}
+
+/// `CU_STREAM_DEFAULT` (0).
+pub fn StreamFlags.default() -> StreamFlags { StreamFlags { bits: cuda.sys.CU_STREAM_DEFAULT } }
+/// `CU_STREAM_NON_BLOCKING` — does not synchronize with the legacy default stream.
+pub fn StreamFlags.non_blocking() -> StreamFlags { StreamFlags { bits: cuda.sys.CU_STREAM_NON_BLOCKING } }
+/// Raw flag bits.
+pub fn StreamFlags.bits(f: StreamFlags) -> u32 { f.bits }
+
+/// Non-owning `CUstream` token (copyable). `StreamRef.none()` is the legacy default stream (`0`).
+@derive(Copy, Eq)
+@repr(transparent)
+pub struct StreamRef {
+    priv raw: u64
+}
+
+/// Raw `CUstream`.
+pub fn StreamRef.raw(s: StreamRef) -> u64 { s.raw }
+
+/// The legacy default stream (`NULL`).
+pub fn StreamRef.none() -> StreamRef { StreamRef { raw: 0u64 } }
+
+/// Owned stream (`cuStreamCreateWithPriority` / `cuStreamDestroy_v2`). Linear.
+pub linear struct Stream {
+    priv raw: u64
+}
+
+/// Raw `CUstream`.
+pub fn Stream.raw(s: Stream) -> u64 { s.raw }
+
+/// Borrows a stream as a `StreamRef`.
+pub fn Stream.ref(s: Stream) -> StreamRef { StreamRef { raw: s.raw } }
+
+/// `cuStreamCreateWithPriority(flags, priority = 0)`.
+pub fn Stream.create(d: cuda.sys.Driver, flags: StreamFlags) -> Stream
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    Stream.create_with_priority(d, flags, 0i32)?
+}
+
+/// `cuStreamCreateWithPriority` with an explicit priority (lower value = higher priority; see
+/// `cuda.context.Context.stream_priority_range`).
+pub fn Stream.create_with_priority(d: cuda.sys.Driver, flags: StreamFlags, priority: i32) -> Stream
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let raw: u64 = 0u64
+    cuda.error.check(cuda.sys.cuStreamCreateWithPriority(d, mut raw, flags.bits, priority))?
+    if raw == 0u64 { fail .NullHandle { what: "CUstream" } }
+    Stream { raw }
+}
+
+/// `cuStreamDestroy_v2`. Consumes the stream.
+pub fn Stream.close(d: cuda.sys.Driver, move s: Stream)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let Stream { raw } = move s
+    cuda.error.check(cuda.sys.cuStreamDestroy_v2(d, raw))?
+}
+
+/// `cuStreamSynchronize`.
+pub fn Stream.synchronize(d: cuda.sys.Driver, s: Stream)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuStreamSynchronize(d, s.raw))?
+}
+
+/// `cuStreamQuery`: `true` when all work in the stream is complete, `false` when not ready
+/// (`CUDA_ERROR_NOT_READY` is not an error).
+pub fn Stream.query(d: cuda.sys.Driver, s: Stream) -> bool needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let rc = cuda.sys.cuStreamQuery(d, s.raw)
+    if rc == 0i32 { return true }
+    if rc == cuda.sys.CUDA_ERROR_NOT_READY { return false }
+    fail .Cuda { code: rc.to_u32() }
+}
+
+/// `cuStreamWaitEvent` (flags = 0).
+pub fn Stream.wait_event(d: cuda.sys.Driver, s: Stream, e: cuda.event.Event)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuStreamWaitEvent(d, s.raw, e.raw, 0u32))?
+}
+
+/// `cuStreamGetFlags`.
+pub fn Stream.flags(d: cuda.sys.Driver, s: Stream) -> StreamFlags
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let flags: u32 = 0u32
+    cuda.error.check(cuda.sys.cuStreamGetFlags(d, s.raw, mut flags))?
+    StreamFlags { bits: flags }
+}
+
+/// `cuStreamGetPriority`.
+pub fn Stream.priority(d: cuda.sys.Driver, s: Stream) -> i32
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let priority: i32 = 0i32
+    cuda.error.check(cuda.sys.cuStreamGetPriority(d, s.raw, mut priority))?
+    priority
+}

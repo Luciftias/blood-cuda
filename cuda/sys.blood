@@ -1,0 +1,100 @@
+/// Loader, `Driver` handle and the raw FFI helpers for `nvcuda.dll`.
+///
+/// `Driver.open()` loads the DLL and resolves every symbol of the generated `Symbols` table
+/// eagerly; every public driver call takes the `Driver` handle first (`d: Driver`) because Blood
+/// has no mutable globals (ADR 0006).
+namespace cuda.sys;
+
+/// kernel32 loader calls (exact names listed in `package.blood` `ffi.symbols`).
+pub extern service WinKernel {
+    pub fn load_library_ex_a(name: std.ffi.CStr, reserved: u64, flags: u32) -> u64 = "LoadLibraryExA";
+    pub fn get_proc_address(hmod: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress";
+    pub fn free_library(hmod: u64) -> i32 = "FreeLibrary";
+    pub fn get_module_handle_a(name: std.ffi.CStr) -> u64 = "GetModuleHandleA";
+}
+
+/// `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` (kernel32): application dir, user-added dirs and System32 —
+/// never the process current directory.
+pub const LOAD_SEARCH_DEFAULT_DIRS: u32 = 0x1000u32;
+
+/// Driver handle: the loaded `nvcuda.dll` module plus the resolved symbol table.
+///
+/// Linear: consume it with `Driver.close(move d)` when done. Every wrapper borrows it.
+pub linear struct Driver {
+    priv hmod: u64
+    priv syms: Symbols
+}
+
+/// Resolves one symbol; on a miss the module is freed and `Error.MissingSymbol` is returned
+/// (the caller cannot use a half-initialised `Driver`).
+priv fn require_sym(hmod: u64, c_name: std.ffi.CStr, name: str) -> u64 needs { WinKernel } fails { cuda.error.Error } {
+    let fp = WinKernel.get_proc_address(hmod, c_name)
+    if fp == 0u64 {
+        let _ = WinKernel.free_library(hmod)
+        fail .MissingSymbol { name: name.clone() }
+    }
+    fp
+}
+
+/// Opens `nvcuda.dll` (System32 search) and resolves the M1 symbol table.
+/// Fails with `Error.DriverUnavailable` when the DLL is missing, `Error.MissingSymbol` when an
+/// export is absent (the DLL is unloaded in that case).
+pub fn Driver.open() -> Driver needs { WinKernel } fails { cuda.error.Error } {
+    Driver.open_named(c"nvcuda.dll")?
+}
+
+/// Opens a DLL by name with `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` and resolves the M1 symbol table.
+/// `Driver.open()` is this with `"nvcuda.dll"`; tests use it to exercise `DriverUnavailable`.
+pub fn Driver.open_named(name: std.ffi.CStr) -> Driver needs { WinKernel } fails { cuda.error.Error } {
+    let hmod = WinKernel.load_library_ex_a(name, 0u64, LOAD_SEARCH_DEFAULT_DIRS)
+    if hmod == 0u64 { fail .DriverUnavailable }
+    let syms = resolve_symbols(hmod)?
+    Driver { hmod, syms }
+}
+
+/// `FreeLibrary`. Consumes the handle; no wrapper may be called with a closed `Driver`.
+pub fn Driver.close(move d: Driver) needs { WinKernel } {
+    let Driver { hmod, syms } = move d
+    let _ = syms
+    let _ = WinKernel.free_library(hmod)
+}
+
+/// Ad-hoc `GetProcAddress` for symbols outside the generated table (returns 0 when missing).
+pub fn Driver.resolve(d: Driver, name: std.ffi.CStr) -> u64 needs { WinKernel } {
+    WinKernel.get_proc_address(d.hmod, name)
+}
+
+/// Reads a NUL-terminated C string (driver-returned `const char*`) into an owned `str`, capped at
+/// 4096 bytes. Callers hold `std.Unsafe` because `addr` is a raw pointer.
+priv fn read_cstr(addr: u64) -> str needs { std.Unsafe } fails { std.Malformed } {
+    let out: Vec<u8> = Vec.with_capacity(64)
+    if addr != 0u64 {
+        let p = std.ffi.Ptr<u8>.from_raw(addr)
+        let i: u64 = 0
+        while i < 4096u64 {
+            let b: u8 = p.add(i).read()
+            if b == 0u8 { break }
+            out.push(b)
+            i += 1
+        }
+    }
+    std.text.from_utf8_slice(out.view_of())?
+}
+
+/// `cuGetErrorName` for a raw `CUresult` code, as an owned string (`None` if the lookup fails).
+pub fn error_name(d: Driver, code: u32) -> Option<str> needs { std.Unsafe, CuCall } {
+    let pstr: u64 = 0u64
+    let rc = cuGetErrorName(d, code.to_i32(), mut pstr)
+    if rc != 0i32 { return .None }
+    let s = read_cstr(pstr) catch { std.Malformed { .. } => return .None }
+    .Some(s)
+}
+
+/// `cuGetErrorString` for a raw `CUresult` code, as an owned string (`None` if the lookup fails).
+pub fn error_string(d: Driver, code: u32) -> Option<str> needs { std.Unsafe, CuCall } {
+    let pstr: u64 = 0u64
+    let rc = cuGetErrorString(d, code.to_i32(), mut pstr)
+    if rc != 0i32 { return .None }
+    let s = read_cstr(pstr) catch { std.Malformed { .. } => return .None }
+    .Some(s)
+}

@@ -1,0 +1,423 @@
+# API surface (design sketch — as built in `cuda/*.blood`)
+
+> **As-built note (2026-12-31):** the implemented API is in `cuda/*.blood`; this file is the
+> design sketch it was built from. Deltas that the compiler forced (all listed in
+> [milestones.md § M1 as-built notes](milestones.md#m1-as-built-notes-2026-12-31)): `@indirect`
+> ops are sealed to `cuda.sys`, so public wrappers call `cuda.sys.cuXxx(d, …)` raw helpers;
+> `Driver.open_named`, `Driver.resolve(d, name: std.ffi.CStr) -> u64`; names are
+> `std.ffi.CStr` (`c"sum"`), not `str`; `ModuleJitOption` = `MaxRegisters(u32)`,
+> `ThreadsPerBlock(u32)`, `OptLevel(u32)`, `Fallback(JitFallback)`; `Linker.complete(d, l)`
+> borrows the linker and returns `Vec<u8>` (cubin), destroyed by `defer Linker.close(d, move l)?`;
+> `DeviceBuffer<T>` is byte-oriented with typed free copy helpers (`copy_htod_f32`, …);
+> `KernelParams` pushers are per-type (`push_u64/u32/i32/f32/f64/u16/u8/device_ptr`);
+> `MemLocation`/`MemoryAdvise` are in `cuda.memory`; `CUmemLocation`/`CUDA_MEMCPY2D`/`Memcpy2D`
+> carry the exact field list (`cuda.sys` / `cuda.memory`); `cuMemPrefetchAsync_v2` returns 101 on
+> this WDDM machine.
+
+**These signatures have not been compiled** (the sketch). They are the intended public API of each package,
+written in Blood syntax so the shape is reviewable before implementation. Names and argument order
+may still change while M0/M1 are built; anything that changes is recorded in the module's `///`
+docs.
+
+Conventions used in every sketch (details in [architecture.md](architecture.md) and
+[conventions.md](conventions.md)):
+
+- **Every call into the driver takes the driver handle first: `d: Driver`.** Blood has no mutable
+  globals, so the loaded DLL handle and the resolved symbol table live in a `linear struct Driver`
+  the caller opens once and passes around ([ADR 0006](decisions/0006-driver-handle-and-codegen.md)).
+- `fails { Error }` means `cuda.Error`.
+- **Every public function that reaches the driver carries `needs { cuda.sys.CuCall }`**; functions
+  that also read driver-returned text carry `needs { std.Unsafe }` as well. The `needs` clause is
+  omitted from the sketches below except where it matters (`Driver.open`). Consumers wire it at
+  their root: `provide { std.Unsafe, cuda.sys.CuCall, cuda.sys.WinKernel } { … }` under
+  `Dep { name: "cuda", allow_ffi: true }` (the `pkg/jni` contract).
+- `move x: T` consumes a linear handle; `x: T` borrows; `mut x: T` mutates. Linear handles are
+  `@repr(transparent)` where they cross an op.
+- Out-parameters are `mut x: T` parameters on the `@indirect` ops (no `std.Unsafe`, no manual
+  addresses) — to be confirmed by the M0 spike.
+- `Driver` symbols are generated per symbol from `cuda.h` 13.x into a package-private
+  `Symbols` struct; wrappers read their address from `d` and call the typed op.
+
+## `cuda` — CUDA Driver API
+
+### `cuda.sys` — raw boundary (package-private except the two services)
+
+```blood
+/// kernel32 loader symbols (exact allowlist in package.blood)
+pub extern service WinKernel {
+    priv fn load_library_ex_a(name: str, reserved: u64, flags: u32) -> u64 = "LoadLibraryExA";
+    priv fn get_proc_address(hmod: u64, name: str) -> u64 = "GetProcAddress";
+    priv fn get_module_handle_a(name: str) -> u64 = "GetModuleHandleA";
+    priv fn free_library(hmod: u64) -> i32 = "FreeLibrary";
+}
+
+/// Typed indirect calls: one priv op per driver symbol, generated from cuda.h 13.x.
+pub shareable extern service CuCall {
+    @indirect priv fn cuInit(fp: u64, flags: u32) -> i32;
+    @indirect priv fn cuDriverGetVersion(fp: u64, mut version: i32) -> i32;
+    @indirect priv fn cuDeviceGetCount(fp: u64, mut count: i32) -> i32;
+    @indirect priv fn cuDeviceTotalMem_v2(fp: u64, mut bytes: u64, dev: i32) -> i32;
+    // … one per symbol in the package's symbol set (114 for the cust core)
+}
+
+linear struct Driver { priv hmod: u64, priv syms: Symbols }   // Symbols: generated, @derive(Copy)
+```
+
+### `cuda.error`
+
+```blood
+@derive(Eq)
+pub enum Error {
+    DriverUnavailable                 // LoadLibraryExA("nvcuda.dll") returned 0
+    MissingSymbol { name: str }       // GetProcAddress returned 0
+    InvalidArgument                   // wrapper-level: bad length, overflow, out of range
+    NullHandle { what: str }          // a null pointer where CUDA requires non-null
+    Cuda { code: u32 }                // non-zero CUresult, raw code preserved
+}
+// Error is NOT Copy (str fields are owned buffers). Show is implemented by hand and uses
+// cuGetErrorName / cuGetErrorString for the Cuda variant.
+
+@repr(u32)
+pub enum CuResult {
+    InvalidValue = 1
+    OutOfMemory = 2
+    NotInitialized = 3
+    // ... one variant per code; see docs/reference/curesult-codes.md
+    UnknownError = 999
+}
+pub fn CuResult.code(r: CuResult) -> u32
+pub fn CuResult.from_code(code: u32) -> Option<CuResult>
+```
+
+### `cuda` (init, version, driver handle)
+
+```blood
+/// Opens nvcuda.dll (LOAD_LIBRARY_SEARCH_DEFAULT_DIRS) and resolves the package symbol set.
+/// Missing DLL -> Error.DriverUnavailable; missing symbol -> Error.MissingSymbol { name }.
+pub fn Driver.open() -> Driver fails { Error } needs { std.Unsafe, WinKernel }
+
+/// FreeLibrary. Consumes the handle; no other wrapper may be called with a closed Driver.
+pub fn Driver.close(move d: Driver) needs { WinKernel }
+
+/// Ad-hoc GetProcAddress for symbols outside the generated table (no cache; returns None if missing).
+pub fn Driver.resolve(d: Driver, name: str) -> Option<u64> needs { std.Unsafe, WinKernel }
+
+/// cuInit(0). Idempotent.
+pub fn init(d: Driver) -> () fails { Error }
+
+/// cuDriverGetVersion — 13000 means CUDA 13.0
+pub fn driver_version(d: Driver) -> ApiVersion fails { Error }
+
+@derive(Copy, Eq)
+pub struct ApiVersion { priv version: i32 }
+pub fn ApiVersion.major(v: ApiVersion) -> i32   // version / 1000
+pub fn ApiVersion.minor(v: ApiVersion) -> i32   // (version % 1000) / 10
+```
+
+### `cuda.device`
+
+```blood
+@derive(Copy, Eq)
+pub struct Device { priv ordinal: i32 }
+
+pub fn Device.count(d: Driver) -> u64 fails { Error }
+pub fn Device.get(d: Driver, ordinal: u64) -> Device fails { Error }        // cuDeviceGet
+pub fn Device.ordinal(dev: Device) -> i32
+pub fn Device.name(d: Driver, dev: Device) -> str fails { Error }           // cuDeviceGetName (≤ 256 bytes)
+pub fn Device.total_memory(d: Driver, dev: Device) -> u64 fails { Error }   // cuDeviceTotalMem_v2
+pub fn Device.uuid(d: Driver, dev: Device) -> [u8; 16] fails { Error }      // cuDeviceGetUuid
+pub fn Device.attribute(d: Driver, dev: Device, a: DeviceAttribute) -> i32 fails { Error }
+```
+
+`DeviceAttribute` is an enum over `CUdevice_attribute` values (the ones `cust::device::DeviceAttribute`
+uses first, e.g. `COMPUTE_CAPABILITY_MAJOR = 75`, `COMPUTE_CAPABILITY_MINOR = 76`,
+`MULTIPROCESSOR_COUNT = 16`, `CLOCK_RATE = 13`).
+
+### `cuda.context`
+
+```blood
+@derive(Copy, Eq)
+pub struct ContextFlags { priv bits: u32 }   // SCHED_AUTO, SCHED_SPIN, SCHED_YIELD, SCHED_BLOCKING_SYNC, MAP_HOST
+
+@repr(transparent)
+linear struct Context { priv raw: u64 }      // owns a context
+
+/// cuCtxCreate_v4(&ctx, NULL /* CUctxCreateParams* */, flags = 0, device) — 4 args since CUDA 13
+pub fn Context.create(d: Driver, device: Device) -> Context fails { Error }
+pub fn Context.create_with_flags(d: Driver, device: Device, flags: ContextFlags) -> Context fails { Error }
+pub fn Context.set_flags(d: Driver, mut c: Context, flags: ContextFlags) -> () fails { Error }
+pub fn Context.close(d: Driver, move c: Context) -> () fails { Error }       // cuCtxDestroy_v2
+
+// Current-context (thread-local) operations
+@derive(Copy, Eq) @repr(transparent)
+pub struct ContextRef { priv raw: u64 }      // non-owning borrow token
+
+pub fn Context.current(d: Driver) -> Option<ContextRef> fails { Error }        // cuCtxGetCurrent
+pub fn Context.set_current(d: Driver, c: ContextRef) -> () fails { Error }     // cuCtxSetCurrent (NULL to clear: Context.clear_current)
+pub fn Context.clear_current(d: Driver) -> () fails { Error }
+pub fn Context.push(d: Driver, c: ContextRef) -> () fails { Error }            // cuCtxPushCurrent_v2
+pub fn Context.pop(d: Driver) -> Option<ContextRef> fails { Error }            // cuCtxPopCurrent_v2
+pub fn Context.synchronize(d: Driver) -> () fails { Error }                    // cuCtxSynchronize
+pub fn Context.device(d: Driver) -> Device fails { Error }                     // cuCtxGetDevice
+pub fn Context.flags(d: Driver) -> ContextFlags fails { Error }
+pub fn Context.api_version(d: Driver, c: ContextRef) -> ApiVersion fails { Error }
+pub fn Context.cache_config(d: Driver) -> CacheConfig fails { Error }
+pub fn Context.set_cache_config(d: Driver, c: CacheConfig) -> () fails { Error }
+pub fn Context.shared_memory_config(d: Driver) -> SharedMemoryConfig fails { Error }
+pub fn Context.set_shared_memory_config(d: Driver, c: SharedMemoryConfig) -> () fails { Error }
+pub fn Context.resource_limit(d: Driver, l: ResourceLimit) -> u64 fails { Error }
+pub fn Context.set_resource_limit(d: Driver, l: ResourceLimit, v: u64) -> () fails { Error }
+pub fn Context.stream_priority_range(d: Driver) -> StreamPriorityRange fails { Error }
+pub fn Context.ref(c: Context) -> ContextRef
+
+// Primary context (the context the CUDA runtime also uses)
+@repr(transparent)
+linear struct PrimaryCtx { priv raw: u64 }
+pub fn PrimaryCtx.retain(d: Driver, dev: Device) -> PrimaryCtx fails { Error }      // cuDevicePrimaryCtxRetain
+pub fn PrimaryCtx.release(d: Driver, move p: PrimaryCtx) -> () fails { Error }      // cuDevicePrimaryCtxRelease_v2
+pub fn PrimaryCtx.reset(d: Driver, dev: Device) -> () fails { Error }               // cuDevicePrimaryCtxReset_v2
+pub fn PrimaryCtx.set_flags(d: Driver, dev: Device, flags: ContextFlags) -> () fails { Error }
+pub fn PrimaryCtx.context(p: PrimaryCtx) -> ContextRef
+```
+
+### `cuda.module`
+
+```blood
+@repr(transparent)
+linear struct Module { priv raw: u64 }
+
+pub fn Module.from_ptx(d: Driver, ptx: str) -> Module fails { Error }            // cuModuleLoadData (JIT)
+pub fn Module.from_cubin(d: Driver, bytes: [u8]) -> Module fails { Error }       // cuModuleLoadData
+pub fn Module.from_fatbin(d: Driver, bytes: [u8]) -> Module fails { Error }
+pub fn Module.from_ptx_with(d: Driver, ptx: str, opts: [ModuleJitOption]) -> Module fails { Error } // cuModuleLoadDataEx
+
+pub fn Module.function(d: Driver, m: Module, name: str) -> Function fails { Error }   // cuModuleGetFunction
+pub fn Module.global(d: Driver, m: Module, name: str) -> DeviceSlice fails { Error }  // cuModuleGetGlobal_v2
+pub fn Module.unload(d: Driver, move m: Module) -> () fails { Error }                 // cuModuleUnload
+```
+
+`Module.from_file(path)` is deliberately **not** in the package (`caps: []`; file access is the
+caller's job — examples read the file with `std.sys.Fs` and call `from_ptx`/`from_cubin`).
+
+`ModuleJitOption` mirrors `cust::module::ModuleJitOption` (`MaxRegisters`, `ThreadsPerBlock`,
+`WallTime`, `InfoLogBuffer`, `ErrorLogBuffer`, `OptLevel`, `JitFallback`, ...) and is encoded for
+`cuModuleLoadDataEx` as CUDA expects: **the option's value is passed by value in a pointer-sized
+slot** (a single exception in the driver API), with pointer options passing a real pointer and
+sizes via companion options ([abi.md §5](abi.md#5-structs)).
+
+### `cuda.function` — kernels
+
+```blood
+@derive(Copy, Eq) @repr(transparent)
+pub struct Function { priv raw: u64 }          // CUfunction — valid while its Module is alive
+
+@derive(Copy, Eq)
+pub struct Grid { priv x: u32, priv y: u32, priv z: u32 }
+pub fn Grid.x(n: u32) -> Grid
+pub fn Grid.xy(x: u32, y: u32) -> Grid
+pub fn Grid.xyz(x: u32, y: u32, z: u32) -> Grid
+
+@derive(Copy, Eq)
+pub struct Block { priv x: u32, priv y: u32, priv z: u32 }
+pub fn Block.x(n: u32) -> Block
+pub fn Block.xy(x: u32, y: u32) -> Block
+pub fn Block.xyz(x: u32, y: u32, z: u32) -> Block
+
+/// Host arena with a known address (pinned host memory, cuMemAllocHost_v2) holding one slot per
+/// kernel argument plus the void** pointer array. Linear: it owns the pinned allocation.
+linear struct KernelParams { priv base: u64, priv slots: Vec<u64> /* offsets */ }
+
+pub fn KernelParams.new(d: Driver) -> KernelParams fails { Error }
+pub fn KernelParams.push<T: DeviceCopy>(d: Driver, mut p: KernelParams, move value: T) -> () fails { Error }
+pub fn KernelParams.push_device_ptr(mut p: KernelParams, ptr: DevicePtr) -> () fails { Error }
+pub fn KernelParams.push_unified_ptr(mut p: KernelParams, ptr: UnifiedPtr) -> () fails { Error }
+pub fn KernelParams.len(p: KernelParams) -> u64
+pub fn KernelParams.close(d: Driver, move p: KernelParams) -> () fails { Error }
+
+pub fn Function.launch(
+    d: Driver,
+    f: Function,
+    grid: Grid,
+    block: Block,
+    shared_mem: u32,
+    stream: Option<StreamRef>,
+    params: KernelParams,
+) -> () fails { Error }                         // cuLaunchKernel(kernelParams = arena ptrs, extra = NULL)
+
+pub fn Function.attribute(d: Driver, f: Function, a: FunctionAttribute) -> i32 fails { Error }
+pub fn Function.set_cache_config(d: Driver, f: Function, c: CacheConfig) -> () fails { Error }
+pub fn Function.set_shared_memory_config(d: Driver, f: Function, c: SharedMemoryConfig) -> () fails { Error }
+pub fn Function.max_active_blocks(d: Driver, f: Function, block: Block, dyn_smem: u64) -> i32 fails { Error }
+pub fn Function.suggested_launch_config(d: Driver, f: Function, dyn_smem: u64) -> SuggestedLaunch fails { Error }
+pub fn Function.available_dynamic_smem(d: Driver, f: Function, block: Block, dyn_smem: u64) -> i32 fails { Error }
+```
+
+`KernelParams` is a **bet until the M0 spike** (see [ADR 0008](decisions/0008-kernel-params.md)):
+the pinned-arena design above needs no address-of operator; if the spike shows Blood can take the
+address of a local or slice element (an `@indirect` op with `mut x: T`, or an address intrinsic),
+the arena can become a plain `Vec<u8>` and `KernelParams` stops being linear.
+
+### `cuda.stream`, `cuda.event`
+
+```blood
+@derive(Copy, Eq)
+pub struct StreamFlags { priv bits: u32 }        // bit 0: NON_BLOCKING
+@repr(transparent)
+linear struct Stream { priv raw: u64 }
+@derive(Copy) @repr(transparent)
+pub struct StreamRef { priv raw: u64 }           // non-owning borrow token
+
+pub fn Stream.create(d: Driver, flags: StreamFlags) -> Stream fails { Error }            // cuStreamCreateWithPriority(flags, 0)
+pub fn Stream.create_with_priority(d: Driver, flags: StreamFlags, priority: i32) -> Stream fails { Error }
+pub fn Stream.flags(d: Driver, s: Stream) -> StreamFlags fails { Error }
+pub fn Stream.priority(d: Driver, s: Stream) -> i32 fails { Error }
+pub fn Stream.synchronize(d: Driver, s: Stream) -> () fails { Error }
+pub fn Stream.query(d: Driver, s: Stream) -> bool fails { Error }                        // cuStreamQuery
+pub fn Stream.wait_event(d: Driver, s: Stream, e: Event) -> () fails { Error }
+pub fn Stream.close(d: Driver, move s: Stream) -> () fails { Error }                     // cuStreamDestroy_v2
+pub fn Stream.ref(s: Stream) -> StreamRef
+
+@derive(Copy, Eq)
+pub struct EventFlags { priv bits: u32 }         // DEFAULT (timing on), BLOCKING_SYNC, DISABLE_TIMING, INTERPROCESS
+@repr(transparent)
+linear struct Event { priv raw: u64 }
+
+pub fn Event.create(d: Driver, flags: EventFlags) -> Event fails { Error }
+pub fn Event.record(d: Driver, e: Event, stream: Option<StreamRef>) -> () fails { Error }
+pub fn Event.query(d: Driver, e: Event) -> EventStatus fails { Error }      // Complete | NotReady (NOT_READY is not an error)
+pub fn Event.synchronize(d: Driver, e: Event) -> () fails { Error }
+pub fn Event.elapsed_f32(d: Driver, start: Event, end: Event) -> f32 fails { Error }
+pub fn Event.close(d: Driver, move e: Event) -> () fails { Error }           // cuEventDestroy_v2
+```
+
+### `cuda.memory`
+
+```blood
+@derive(Copy, Eq) @repr(transparent)
+pub struct DevicePtr { priv addr: u64 }          // CUdeviceptr newtype
+pub fn DevicePtr.from_raw(addr: u64) -> DevicePtr needs { std.Unsafe }
+pub fn DevicePtr.raw(p: DevicePtr) -> u64
+pub fn DevicePtr.offset(p: DevicePtr, bytes: u64) -> DevicePtr fails { Error }
+
+/// Marker trait: primitives and @derive(Copy) @repr(C) user structs. Pure (no methods with needs).
+pub trait DeviceCopy {}
+
+@repr(transparent)
+linear struct DeviceBuffer<T: DeviceCopy> { priv ptr: DevicePtr, priv len: u64 }
+
+pub fn DeviceBuffer<T>.zeroed(d: Driver, n: u64) -> DeviceBuffer<T> fails { Error }
+pub fn DeviceBuffer<T>.uninitialized(d: Driver, n: u64) -> DeviceBuffer<T> fails { Error }
+pub fn DeviceBuffer<T>.from_slice(d: Driver, src: [T]) -> DeviceBuffer<T> fails { Error }
+pub fn DeviceBuffer<T>.len(b: DeviceBuffer<T>) -> u64
+pub fn DeviceBuffer<T>.ptr(b: DeviceBuffer<T>) -> DevicePtr
+pub fn DeviceBuffer<T>.copy_from(d: Driver, mut b: DeviceBuffer<T>, offset: u64, src: [T]) -> () fails { Error }
+pub fn DeviceBuffer<T>.copy_to(d: Driver, b: DeviceBuffer<T>, offset: u64, mut dst: [T]) -> () fails { Error }
+pub fn DeviceBuffer<T>.copy_from_async(d: Driver, mut b: DeviceBuffer<T>, offset: u64, src: [T], stream: StreamRef) -> () fails { Error }
+pub fn DeviceBuffer<T>.copy_to_async(d: Driver, b: DeviceBuffer<T>, offset: u64, mut dst: [T], stream: StreamRef) -> () fails { Error }
+pub fn DeviceBuffer<T>.fill8(d: Driver, mut b: DeviceBuffer<T>, byte: u8) -> () fails { Error }
+pub fn DeviceBuffer<T>.fill16(d: Driver, mut b: DeviceBuffer<T>, v: u16) -> () fails { Error }
+pub fn DeviceBuffer<T>.fill32(d: Driver, mut b: DeviceBuffer<T>, v: u32) -> () fails { Error }
+pub fn DeviceBuffer<T>.free(d: Driver, move b: DeviceBuffer<T>) -> () fails { Error }
+pub fn DeviceBuffer<T>.free_async(d: Driver, move b: DeviceBuffer<T>, stream: StreamRef) -> () fails { Error }
+
+@repr(transparent)
+linear struct DeviceBox<T: DeviceCopy> { priv ptr: DevicePtr }
+pub fn DeviceBox<T>.new(d: Driver, v: T) -> DeviceBox<T> fails { Error }
+pub fn DeviceBox<T>.copy_from(d: Driver, mut b: DeviceBox<T>, v: T) -> () fails { Error }
+pub fn DeviceBox<T>.copy_to(d: Driver, b: DeviceBox<T>) -> T fails { Error }
+pub fn DeviceBox<T>.free(d: Driver, move b: DeviceBox<T>) -> () fails { Error }
+
+@derive(Copy, Eq)
+pub struct PitchedAlloc { pub ptr: DevicePtr, pub pitch: u64 }
+pub fn malloc_pitched(d: Driver, width_bytes: u64, height: u64, elem_bytes: u64) -> PitchedAlloc fails { Error }
+
+pub fn memcpy_htod(d: Driver, dst: DevicePtr, src: [u8]) -> () fails { Error }
+pub fn memcpy_dtoh(d: Driver, src: DevicePtr, mut dst: [u8]) -> () fails { Error }
+pub fn memcpy_dtod(d: Driver, dst: DevicePtr, src: DevicePtr, len: u64) -> () fails { Error }
+pub fn memcpy_2d_htod(d: Driver, dst: DevicePtr, dst_pitch: u64, src: [u8], src_pitch: u64, width: u64, height: u64) -> () fails { Error }
+pub fn mem_get_info(d: Driver) -> MemInfo fails { Error }                    // (free, total)
+@derive(Copy, Eq)
+pub struct MemInfo { pub free: u64, pub total: u64 }
+
+linear struct LockedBuffer<T: DeviceCopy> { /* cuMemAllocHost_v2 */ }       // .new / .uninitialized / .from_slice / .as_slice / .free
+linear struct UnifiedBuffer<T: DeviceCopy> { /* cuMemAllocManaged */ }      // .new / .from_slice / .advise / .prefetch_async / .free
+pub fn MemoryAdvise.apply(d: Driver, ptr: UnifiedPtr, n: u64, adv: MemoryAdvise) -> () fails { Error }   // cuMemAdvise_v2(ptr, n, adv, CUmemLocation)
+pub fn UnifiedBuffer<T>.prefetch_async(d: Driver, b: UnifiedBuffer<T>, device: Device, stream: Option<StreamRef>) -> () fails { Error } // cuMemPrefetchAsync_v2(ptr, n, CUmemLocation, flags, stream)
+```
+
+`cuMemAdvise_v2` and `cuMemPrefetchAsync_v2` take a `CUmemLocation { u32 type, i32 id }` (8 bytes,
+by value) — see [abi.md §5](abi.md#5-structs).
+
+### `cuda.link` — runtime JIT linking
+
+```blood
+@derive(Copy, Eq)
+pub enum LinkInput { Ptx, Cubin, Fatbin, Object }        // CUjitInputType
+
+@repr(transparent)
+linear struct Linker { priv raw: u64 }
+pub fn Linker.create(d: Driver, opts: [LinkOption]) -> Linker fails { Error }        // cuLinkCreate_v2
+pub fn Linker.add(d: Driver, mut l: Linker, kind: LinkInput, name: str, data: [u8]) -> () fails { Error }  // cuLinkAddData_v2
+pub fn Linker.add_ptx(d: Driver, mut l: Linker, name: str, ptx: str) -> () fails { Error }
+pub fn Linker.add_cubin(d: Driver, mut l: Linker, name: str, cubin: [u8]) -> () fails { Error }
+pub fn Linker.add_fatbin(d: Driver, mut l: Linker, name: str, fatbin: [u8]) -> () fails { Error }
+pub fn Linker.complete(d: Driver, move l: Linker) -> LinkedModule fails { Error }    // cuLinkComplete; LinkedModule = Module + cubin bytes
+pub fn Linker.close(d: Driver, move l: Linker) -> () fails { Error }                 // cuLinkDestroy
+```
+
+### `cuda.graph` (M2), `cuda.texture`, `cuda.surface`, `cuda.external` (M2)
+
+- `Graph`: `create`, `add_kernel_node(Graph, KernelInvocation) -> GraphNode`, `nodes`, `edges`,
+  `node_type`, `kernel_node_params`, `debug_dot(path)`, `close`. Mirrors `cust::graph`.
+- `Texture`/`Surface`: `TextureDescriptor`, `ResourceViewDescriptor`, `ResourceDescriptor`,
+  `ResourceType`, `ResourceViewFormat`, `TextureFilterMode`, `TextureAddressingMode` (rust-cuda
+  spelling `Adressing` fixed), `TextureObject.create/.destroy`.
+- `ExternalMemory`: `import`, `mapped_buffer`, `close`.
+- Every function in these modules takes `d: Driver` first, as everywhere else.
+
+## `cuda.blas`
+
+The BLAS library is its own DLL (`cublas64_12.dll`), so the package has its own loader handle:
+
+```blood
+pub enum BlasError { code: u32 }                         // cublasStatus_t + boundary variants
+@repr(u32)
+pub enum BlasStatus { Success = 0, NotInitialized = 1, AllocFailed = 2, InvalidValue = 3, /* … */ }
+
+linear struct BlasLib { priv hmod: u64, priv syms: BlasSymbols }   // BlasLib.open() -> BlasLib fails { BlasError }
+linear struct BlasContext { priv raw: u64 }                        // cublasHandle_t
+
+pub fn BlasContext.create(lib: BlasLib) -> BlasContext fails { BlasError }
+pub fn BlasContext.set_stream(mut c: BlasContext, s: StreamRef) -> () fails { BlasError }
+pub fn BlasContext.set_pointer_mode(mut c: BlasContext, mode: PointerMode) -> () fails { BlasError }
+pub fn BlasContext.close(lib: BlasLib, move c: BlasContext) -> () fails { BlasError }
+
+/// Pure trait: only a data-type discriminant. Dispatch is a match inside the needs-bearing fn.
+pub trait BlasDatatype { fn tag() -> BlasDataType }
+pub trait Complex: BlasDatatype { fn part_tag() -> BlasDataType }
+pub trait GemmDatatype: BlasDatatype {}
+
+// level 1 (1-based indexing, cuBLAS semantics)
+pub fn BlasContext.axpy<T: BlasDatatype>(lib: BlasLib, c: BlasContext, n: i32, alpha: T, x: DevicePtr, incx: i32, mut y: DevicePtr, incy: i32) -> () fails { BlasError }
+pub fn BlasContext.dot<T: BlasDatatype>(...) -> T fails { BlasError }
+pub fn BlasContext.nrm2<T: BlasDatatype>(...) -> T fails { BlasError }
+// scal, copy, swap, iamax, iamin, rot, rotg, asum, ...
+
+// level 3
+pub fn BlasContext.gemm<T: GemmDatatype>(lib: BlasLib, c: BlasContext, transa: Transpose, transb: Transpose,
+    m: i32, n: i32, k: i32, alpha: T, a: DevicePtr, lda: i32, b: DevicePtr, ldb: i32,
+    beta: T, mut cc: DevicePtr, ldc: i32) -> () fails { BlasError }
+pub fn BlasContext.gemm_strided_batched<T: GemmDatatype>(...) -> () fails { BlasError }
+```
+
+## Other packages (brief)
+
+| Package | Public surface |
+|---|---|
+| `cuda.runtime` | own `RuntimeLib` handle over `cudart64_12.dll`; `RuntimeError { code: u32 }`; device/stream/event/memory (`cudaMalloc`/`cudaMemcpy`/`cudaFree`), `cudaGetErrorString`, `cudaPeekAtLastError` |
+| `cuda.ptx` | `cuda.ptx.lexer.tokenize(str) -> Tokens`, `cuda.ptx.types` (PTX types, registers, instructions), `cuda.ptx.parser` — pure Blood, no DLL, no `ffi` |
+| `cuda.nvrtc` | `NvrtcLib` handle over `nvrtc64_120_0.dll` (CUDA 12.9 NVRTC — the only one that can still target `sm_61`); `compile_to_ptx(lib, src: str, opts: [CompileOption]) -> Compiled fails { NvrtcError }`, `compile_to_cubin`, `log()` |
+| `cuda.nvvm` | `NvvmLib` handle over `nvvm64_40_0.dll`; `nvvm_version()`, `ir_version()`, `Program.new()`, `.add_module(ir)`, `.add_ptx(ptx)`, `.compile(opts) -> Compiled`, `NvvmError` |
+| `cuda.nvptx` | **deferred** — nvPTXCompiler ships as a static `.lib` only on Windows (no DLL); cannot be runtime-loaded. Needs a Toolkit link exception if ever wanted (`docs/decisions/0007`) |
+| `cuda.optix` | `OptixLib` over `nvoptix_7_host.dll` (OptiX 7.x/8.x host API); `OptixDeviceContext`, pipeline, SBT, launch. Pascal status: OptiX 7.1/8.1 documents Maxwell+ (sm_50+), OptiX 9.1 officially Turing+; RT-core features unavailable on GTX 1060 |
+| `cuda.fft` *(optional)* | `FftLib` over `cufft64_11.dll` (cu12 line); `FftPlan.create(kind, size)`, `exec`, `set_stream`, `destroy` |

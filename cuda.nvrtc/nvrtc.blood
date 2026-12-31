@@ -1,0 +1,127 @@
+/// NVRTC high-level API: compile CUDA C source to PTX or cubin at run time.
+///
+/// Typical flow (see `nvrtc_tests.blood`):
+/// `NvrtcLib.open_path(...)` → `compile_to_ptx(lib, src, c"k.cu", opts)` →
+/// `cuda.module.Module.from_ptx(d, ptx)` → `Function.launch`.
+namespace cuda.nvrtc;
+
+/// NVRTC version (`nvrtcVersion`): CUDA 12.9 reports `12, 9`.
+@derive(Copy, Eq)
+pub struct Version {
+    pub major: i32
+    pub minor: i32
+}
+
+/// `nvrtcVersion`.
+pub fn NvrtcLib.version(l: NvrtcLib) -> Version needs { NvrtcCall } fails { NvrtcError } {
+    let major: i32 = 0i32
+    let minor: i32 = 0i32
+    let rc = NvrtcCall.nvrtcVersion(l.syms.nvrtcVersion, mut major, mut minor)
+    if rc != 0i32 { fail .Status { code: rc.to_u32() } }
+    Version { major, minor }
+}
+
+/// `nvrtcCreateProgram` with a NUL-terminated copy of `src` and no headers.
+priv fn make_program(l: NvrtcLib, src: str, name: std.ffi.CStr) -> u64 needs { NvrtcCall } fails { NvrtcError } {
+    let bytes: Vec<u8> = std.bytes.of_str(src)
+    bytes.push(0u8)
+    let prog: u64 = 0u64
+    let rc = NvrtcCall.nvrtcCreateProgram(l.syms.nvrtcCreateProgram, mut prog, bytes.view_of(), name,
+        0i32, 0u64, 0u64)
+    if rc != 0i32 { fail .Status { code: rc.to_u32() } }
+    if prog == 0u64 { fail .NullProgram }
+    prog
+}
+
+/// `nvrtcDestroyProgram` (best effort).
+priv fn destroy(l: NvrtcLib, prog: u64) needs { NvrtcCall } {
+    let p = prog
+    let _ = NvrtcCall.nvrtcDestroyProgram(l.syms.nvrtcDestroyProgram, mut p)
+}
+
+/// The compile log (`nvrtcGetProgramLog*`), trimmed at the first NUL (`""` when unavailable).
+priv fn program_log(l: NvrtcLib, prog: u64) -> str needs { std.Unsafe, NvrtcCall } {
+    let size: u64 = 0u64
+    let rcs = NvrtcCall.nvrtcGetProgramLogSize(l.syms.nvrtcGetProgramLogSize, prog, mut size)
+    if rcs != 0i32 || size == 0u64 { return "" }
+    let buf: Vec<u8> = Vec.filled(size, 0u8)
+    let rcg = NvrtcCall.nvrtcGetProgramLog(l.syms.nvrtcGetProgramLog, prog, mut buf.items.slice_mut(0u64, size))
+    if rcg != 0i32 { return "" }
+    let n: u64 = 0u64
+    while n < size {
+        if buf[n] == 0u8 { break }
+        n += 1u64
+    }
+    let text_bytes: Vec<u8> = buf.slice(0u64, n)
+    std.text.from_utf8_slice(text_bytes.view_of()) ?? ""
+}
+
+/// `nvrtcCompileProgram`; a compilation error (`NVRTC_ERROR_COMPILATION`, 6) fails with the
+/// program log in `NvrtcError.CompileFailed { log }`.
+priv fn compile(l: NvrtcLib, prog: u64, options: [std.ffi.CStr]) -> () needs { std.Unsafe, NvrtcCall } fails { NvrtcError } {
+    let addrs: Vec<u64> = Vec.with_capacity(options.len())
+    for o in options { addrs.push(o.as_ptr()) }
+    let rc = NvrtcCall.nvrtcCompileProgram(l.syms.nvrtcCompileProgram, prog, options.len().to_i32(), addrs.view_of())
+    if rc == 0i32 { return }
+    if rc == 6i32 {
+        let log = program_log(l, prog)
+        fail .CompileFailed { log }
+    }
+    fail .Status { code: rc.to_u32() }
+}
+
+/// Compiles `src` (CUDA C) with `options` (`c"--gpu-architecture=compute_61"`, ...) to PTX text.
+/// The returned `str` is the driver-acceptable PTX (trailing NUL trimmed).
+pub fn NvrtcLib.compile_to_ptx(l: NvrtcLib, src: str, name: std.ffi.CStr, options: [std.ffi.CStr]) -> str
+    needs { std.Unsafe, NvrtcCall } fails { NvrtcError } {
+    let prog = make_program(l, src, name)?
+    compile(l, prog, options) catch { e => { destroy(l, prog); fail e } }
+    let size: u64 = 0u64
+    let rc = NvrtcCall.nvrtcGetPTXSize(l.syms.nvrtcGetPTXSize, prog, mut size)
+    if rc != 0i32 {
+        destroy(l, prog)
+        fail .Status { code: rc.to_u32() }
+    }
+    if size == 0u64 {
+        destroy(l, prog)
+        fail .InvalidArgument
+    }
+    let buf: Vec<u8> = Vec.filled(size, 0u8)
+    let rc2 = NvrtcCall.nvrtcGetPTX(l.syms.nvrtcGetPTX, prog, mut buf.items.slice_mut(0u64, size))
+    destroy(l, prog)
+    if rc2 != 0i32 { fail .Status { code: rc2.to_u32() } }
+    let n: u64 = 0u64
+    while n < size {
+        if buf[n] == 0u8 { break }
+        n += 1u64
+    }
+    let text_bytes: Vec<u8> = buf.slice(0u64, n)
+    std.text.from_utf8_slice(text_bytes.view_of()) catch { std.Malformed { .. } => fail .InvalidArgument }
+}
+
+/// Compiles `src` (CUDA C) with `options` to a cubin (ELF bytes, trailing NUL trimmed).
+/// Load it with `cuda.module.Module.from_cubin`.
+pub fn NvrtcLib.compile_to_cubin(l: NvrtcLib, src: str, name: std.ffi.CStr, options: [std.ffi.CStr]) -> Vec<u8>
+    needs { std.Unsafe, NvrtcCall } fails { NvrtcError } {
+    let prog = make_program(l, src, name)?
+    compile(l, prog, options) catch { e => { destroy(l, prog); fail e } }
+    let size: u64 = 0u64
+    let rc = NvrtcCall.nvrtcGetCUBINSize(l.syms.nvrtcGetCUBINSize, prog, mut size)
+    if rc != 0i32 {
+        destroy(l, prog)
+        fail .Status { code: rc.to_u32() }
+    }
+    if size == 0u64 {
+        destroy(l, prog)
+        fail .InvalidArgument
+    }
+    let buf: Vec<u8> = Vec.filled(size, 0u8)
+    let rc2 = NvrtcCall.nvrtcGetCUBIN(l.syms.nvrtcGetCUBIN, prog, mut buf.items.slice_mut(0u64, size))
+    destroy(l, prog)
+    if rc2 != 0i32 { fail .Status { code: rc2.to_u32() } }
+    let n: u64 = size
+    while n > 0u64 {
+        if buf[n - 1u64] == 0u8 { n -= 1u64 } else { break }
+    }
+    buf.slice(0u64, n)
+}

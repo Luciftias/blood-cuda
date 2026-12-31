@@ -1,0 +1,147 @@
+/// M3 live tests: NVRTC compiles CUDA C at run time (CUDA 12.9 `nvrtc64_120_0.dll`, the line that
+/// still targets `sm_61`) and the `cuda` package loads and launches the result on the GTX 1060.
+namespace cuda.nvrtc;
+
+priv const VADD_CU: str = """
+extern "C" __global__ void vadd(const float* a, const float* b, float* c, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) {
+        c[i] = a[i] + b[i];
+    }
+}
+"""
+
+/// `NvrtcLib.open()` (PATH search), falling back to the CUDA 12.9 wheel extraction folder on this
+/// machine (`%USERPROFILE%\cuda-libs\nvrtc-12.9\`), preloading the builtins DLL.
+priv fn open_nvrtc() -> NvrtcLib needs { WinKernel } fails { NvrtcError } {
+    NvrtcLib.open() catch { _ => {
+        NvrtcLib.open_path(
+            c"C:\cuda-libs\\nvrtc-12.9\\nvrtc64_120_0.dll",
+            c"C:\cuda-libs\\nvrtc-12.9\\nvrtc-builtins64_129.dll",
+        )?
+    } }
+}
+
+test "M3: NVRTC 12.9 compiles CUDA C to PTX for compute_61 and cuda launches vadd on the GTX 1060" {
+    provide { std.Unsafe, cuda.nvrtc.WinKernel, cuda.nvrtc.NvrtcCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let lib = open_nvrtc() catch { e => { let _ = dbg("SKIP nvrtc: ${e}"); return } }
+        defer cuda.nvrtc.NvrtcLib.close(move lib)
+
+        let v = cuda.nvrtc.NvrtcLib.version(lib)?
+        assert v.major == 12i32 && v.minor == 9i32
+
+        let opts: Vec<std.ffi.CStr> = [c"--gpu-architecture=compute_61"]
+        let ptx = cuda.nvrtc.NvrtcLib.compile_to_ptx(lib, VADD_CU, c"vadd.cu", opts.view_of())?
+        assert ptx.contains(".entry vadd")
+        assert ptx.contains(".target sm_61")
+
+        let d = cuda.sys.Driver.open() catch { e => { let _ = dbg("SKIP cuda: ${e}"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let m = cuda.module.Module.from_ptx(d, ptx)?
+        defer cuda.module.Module.unload(d, move m)?
+        let f = cuda.module.Module.function(d, m, c"vadd")?
+
+        let n: u64 = 256u64
+        let xs: Vec<f32> = Vec.with_capacity(n)
+        let ys: Vec<f32> = Vec.with_capacity(n)
+        for i in 0..n {
+            xs.push((i % 13u64).to_f32())
+            ys.push(((i * 7u64) % 5u64).to_f32())
+        }
+        let bx = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+        defer cuda.memory.DeviceBuffer.free(d, move bx)?
+        let by = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+        defer cuda.memory.DeviceBuffer.free(d, move by)?
+        let bo = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+        defer cuda.memory.DeviceBuffer.free(d, move bo)?
+        cuda.memory.copy_htod_f32(d, bx.ptr(), xs.view_of())?
+        cuda.memory.copy_htod_f32(d, by.ptr(), ys.view_of())?
+
+        let params = cuda.function.KernelParams.new(d)?
+        defer cuda.function.KernelParams.close(d, move params)?
+        cuda.function.KernelParams.push_device_ptr(mut params, bx.ptr())?
+        cuda.function.KernelParams.push_device_ptr(mut params, by.ptr())?
+        cuda.function.KernelParams.push_device_ptr(mut params, bo.ptr())?
+        cuda.function.KernelParams.push_u32(mut params, n.to_u32())?
+
+        cuda.function.Function.launch(d, f, cuda.function.Grid.x(1u32), cuda.function.Block.x(256u32),
+            0u32, .None, params)?
+        cuda.context.Context.synchronize(d)?
+
+        let got: Vec<f32> = Vec.filled(n, 0.0f32)
+        cuda.memory.copy_dtoh_f32(d, bo.ptr(), mut got.items.slice_mut(0u64, n))?
+        for i in 0..n {
+            assert got[i] == xs[i] + ys[i]
+        }
+    }
+}
+
+test "M3: NVRTC compile_to_cubin (sm_61) loads through Module.from_cubin and reports attributes" {
+    provide { std.Unsafe, cuda.nvrtc.WinKernel, cuda.nvrtc.NvrtcCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let lib = open_nvrtc() catch { e => { let _ = dbg("SKIP nvrtc: ${e}"); return } }
+        defer cuda.nvrtc.NvrtcLib.close(move lib)
+
+        let opts: Vec<std.ffi.CStr> = [c"--gpu-architecture=sm_61"]
+        let cubin = cuda.nvrtc.NvrtcLib.compile_to_cubin(lib, VADD_CU, c"vadd.cu", opts.view_of())?
+        assert cubin.len() > 0u64
+        assert cubin[0] == 0x7fu8
+
+        let d = cuda.sys.Driver.open() catch { e => { let _ = dbg("SKIP cuda: ${e}"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let m = cuda.module.Module.from_cubin(d, cubin.view_of())?
+        defer cuda.module.Module.unload(d, move m)?
+        let f = cuda.module.Module.function(d, m, c"vadd")?
+        let max_threads = cuda.function.Function.attribute(d, f, cuda.function.CU_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK)?
+        assert max_threads > 0i32
+    }
+}
+
+test "M3: a CUDA C syntax error fails with CompileFailed carrying the NVRTC log" {
+    provide { std.Unsafe, cuda.nvrtc.WinKernel, cuda.nvrtc.NvrtcCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let lib = open_nvrtc() catch { e => { let _ = dbg("SKIP nvrtc: ${e}"); return } }
+        defer cuda.nvrtc.NvrtcLib.close(move lib)
+
+        let bad = "extern \"C\" __global__ void bad( { }"
+        let opts: Vec<std.ffi.CStr> = [c"--gpu-architecture=compute_61"]
+        let r: Result<str, NvrtcError> = try cuda.nvrtc.NvrtcLib.compile_to_ptx(lib, bad, c"bad.cu", opts.view_of())
+        match r {
+            .Ok(_) => assert false,
+            .Err(e) => match e {
+                .CompileFailed { log } => assert log.len() > 0u64,
+                _ => assert false,
+            },
+        }
+        let s = cuda.nvrtc.NvrtcLib.error_string(lib, 6u32)
+        assert s.contains("COMPILATION")
+        let u = cuda.nvrtc.NvrtcLib.error_string(lib, 9999u32)
+        assert u.contains("unknown")
+    }
+}
+
+test "M3: NvrtcLib.open_path with a missing DLL fails with LibUnavailable" {
+    provide { std.Unsafe, cuda.nvrtc.WinKernel, cuda.nvrtc.NvrtcCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let r: Result<NvrtcLib, NvrtcError> = try cuda.nvrtc.NvrtcLib.open_path(
+            c"C:\\nope\\missing_nvrtc.dll", c"C:\\nope\\missing_builtins.dll")
+        match r {
+            .Ok(l) => {
+                cuda.nvrtc.NvrtcLib.close(move l)
+                assert false
+            }
+            .Err(e) => assert e == NvrtcError.LibUnavailable,
+        }
+    }
+}

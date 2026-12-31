@@ -1,0 +1,3 @@
+Workspace {
+    members: ["cuda", "cuda.ptx", "cuda.nvrtc"]
+}

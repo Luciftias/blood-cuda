@@ -1,0 +1,282 @@
+/// Kernel launch: `cuLaunchKernel` with `KernelParams`, `cuFuncGetAttribute`,
+/// `cuFuncSetCacheConfig`, `cuFuncSetSharedMemConfig` and the occupancy queries.
+///
+/// `KernelParams` is a pinned-host arena (`cuMemAllocHost_v2`) whose address is known as a `u64`;
+/// argument values are written into it and a `Vec<u64>` of their addresses becomes the
+/// `void** kernelParams` array (ADR 0008).
+namespace cuda.function;
+
+/// `CUfunction` (copyable handle; valid while its `Module` is loaded).
+@derive(Copy, Eq)
+@repr(transparent)
+pub struct Function {
+    priv raw: u64
+}
+
+/// Raw `CUfunction`.
+pub fn Function.raw(f: Function) -> u64 { f.raw }
+
+/// Wraps a raw `CUfunction`. Advanced use: the value must come from `Module.function` (or an
+/// equivalent driver call); anything else is reported by the driver as an invalid handle.
+pub fn Function.from_raw(raw: u64) -> Function { Function { raw } }
+
+/// Grid shape (`cuLaunchKernel` gridDimX/Y/Z).
+@derive(Copy, Eq)
+pub struct Grid {
+    priv gx: u32
+    priv gy: u32
+    priv gz: u32
+}
+
+/// 1-D grid.
+pub fn Grid.x(n: u32) -> Grid { Grid { gx: n, gy: 1u32, gz: 1u32 } }
+/// 2-D grid.
+pub fn Grid.xy(x: u32, y: u32) -> Grid { Grid { gx: x, gy: y, gz: 1u32 } }
+/// 3-D grid.
+pub fn Grid.xyz(x: u32, y: u32, z: u32) -> Grid { Grid { gx: x, gy: y, gz: z } }
+
+/// Grid X dimension.
+pub fn Grid.dim_x(g: Grid) -> u32 { g.gx }
+/// Grid Y dimension.
+pub fn Grid.dim_y(g: Grid) -> u32 { g.gy }
+/// Grid Z dimension.
+pub fn Grid.dim_z(g: Grid) -> u32 { g.gz }
+
+/// Block shape (`cuLaunchKernel` blockDimX/Y/Z).
+@derive(Copy, Eq)
+pub struct Block {
+    priv bx: u32
+    priv by: u32
+    priv bz: u32
+}
+
+/// 1-D block.
+pub fn Block.x(n: u32) -> Block { Block { bx: n, by: 1u32, bz: 1u32 } }
+/// 2-D block.
+pub fn Block.xy(x: u32, y: u32) -> Block { Block { bx: x, by: y, bz: 1u32 } }
+/// 3-D block.
+pub fn Block.xyz(x: u32, y: u32, z: u32) -> Block { Block { bx: x, by: y, bz: z } }
+
+/// Block X dimension.
+pub fn Block.dim_x(b: Block) -> u32 { b.bx }
+/// Block Y dimension.
+pub fn Block.dim_y(b: Block) -> u32 { b.by }
+/// Block Z dimension.
+pub fn Block.dim_z(b: Block) -> u32 { b.bz }
+
+/// Size of the pinned argument arena allocated by `KernelParams.new`.
+pub const KERNEL_PARAMS_ARENA_BYTES: u64 = 4096u64;
+/// The first 512 bytes of the arena are the `void**` pointer table (up to 64 arguments), so
+/// `cuGraphAddKernelNode` can be handed the table address without an address-of operator.
+pub const KERNEL_PARAMS_PTRS_BYTES: u64 = 512u64;
+/// Maximum number of arguments (`KERNEL_PARAMS_PTRS_BYTES / 8`).
+pub const KERNEL_PARAMS_MAX_ARGS: u64 = 64u64;
+
+/// Kernel argument arena: pinned host memory with a known address plus the `void**` pointer list.
+/// Linear: `KernelParams.close(d, move p)` frees the pinned allocation.
+pub linear struct KernelParams {
+    priv base: u64
+    priv cap: u64
+    priv used: u64
+    priv ptrs: Vec<u64>
+}
+
+/// `cuMemAllocHost_v2` arena (4096 bytes). Requires a current context.
+pub fn KernelParams.new(d: cuda.sys.Driver) -> KernelParams
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let base: u64 = 0u64
+    cuda.error.check(cuda.sys.cuMemAllocHost_v2(d, mut base, KERNEL_PARAMS_ARENA_BYTES))?
+    if base == 0u64 { fail .NullHandle { what: "KernelParams arena" } }
+    KernelParams { base, cap: KERNEL_PARAMS_ARENA_BYTES, used: KERNEL_PARAMS_PTRS_BYTES, ptrs: Vec.new() }
+}
+
+/// Reserves `size` bytes at natural alignment `align`; returns the arena offset.
+priv fn reserve(mut p: KernelParams, size: u64, align: u64) -> u64 fails { cuda.error.Error } {
+    let at = (p.used + align - 1u64) / align * align
+    if at > p.cap || size > p.cap - at { fail .InvalidArgument }
+    p.used = at + size
+    at
+}
+
+/// Number of arguments pushed.
+pub fn KernelParams.count(p: KernelParams) -> u64 { p.ptrs.len() }
+
+/// Bytes of the arena in use by argument values (excludes the pointer table).
+pub fn KernelParams.used_bytes(p: KernelParams) -> u64 { p.used - KERNEL_PARAMS_PTRS_BYTES }
+
+/// Address of the `void**` pointer table inside the pinned arena (`0` when no argument is pushed).
+/// Handy for APIs that take `void**` inside a struct (e.g. `cuGraphAddKernelNode`).
+pub fn KernelParams.ptrs_addr(p: KernelParams) -> u64 {
+    if p.ptrs.len() == 0u64 { 0u64 } else { p.base }
+}
+
+/// Records a new argument slot address in both the arena pointer table and the `Vec<u64>` that
+/// `Function.launch` passes as `kernelParams`.
+priv fn record(mut p: KernelParams, addr: u64) needs { std.Unsafe } fails { cuda.error.Error } {
+    let idx = p.ptrs.len()
+    if idx >= KERNEL_PARAMS_MAX_ARGS { fail .InvalidArgument }
+    std.ffi.MutPtr.from_raw<u64>(p.base + idx * 8u64).write(addr)
+    p.ptrs.push(addr)
+}
+
+/// Pushes a `u64` argument value.
+pub fn KernelParams.push_u64(mut p: KernelParams, v: u64)
+    needs { std.Unsafe } fails { cuda.error.Error } {
+    let at = reserve(mut p, 8u64, 8u64)?
+    let addr = p.base + at
+    std.ffi.MutPtr.from_raw<u64>(addr).write(v)
+    record(mut p, addr)?
+}
+
+/// Pushes a `u32` argument value.
+pub fn KernelParams.push_u32(mut p: KernelParams, v: u32)
+    needs { std.Unsafe } fails { cuda.error.Error } {
+    let at = reserve(mut p, 4u64, 4u64)?
+    let addr = p.base + at
+    std.ffi.MutPtr.from_raw<u32>(addr).write(v)
+    record(mut p, addr)?
+}
+
+/// Pushes an `i32` argument value.
+pub fn KernelParams.push_i32(mut p: KernelParams, v: i32)
+    needs { std.Unsafe } fails { cuda.error.Error } {
+    let at = reserve(mut p, 4u64, 4u64)?
+    let addr = p.base + at
+    std.ffi.MutPtr.from_raw<i32>(addr).write(v)
+    record(mut p, addr)?
+}
+
+/// Pushes an `f32` argument value.
+pub fn KernelParams.push_f32(mut p: KernelParams, v: f32)
+    needs { std.Unsafe } fails { cuda.error.Error } {
+    let at = reserve(mut p, 4u64, 4u64)?
+    let addr = p.base + at
+    std.ffi.MutPtr.from_raw<f32>(addr).write(v)
+    record(mut p, addr)?
+}
+
+/// Pushes an `f64` argument value.
+pub fn KernelParams.push_f64(mut p: KernelParams, v: f64)
+    needs { std.Unsafe } fails { cuda.error.Error } {
+    let at = reserve(mut p, 8u64, 8u64)?
+    let addr = p.base + at
+    std.ffi.MutPtr.from_raw<f64>(addr).write(v)
+    record(mut p, addr)?
+}
+
+/// Pushes a `u16` argument value.
+pub fn KernelParams.push_u16(mut p: KernelParams, v: u16)
+    needs { std.Unsafe } fails { cuda.error.Error } {
+    let at = reserve(mut p, 2u64, 2u64)?
+    let addr = p.base + at
+    std.ffi.MutPtr.from_raw<u16>(addr).write(v)
+    record(mut p, addr)?
+}
+
+/// Pushes a `u8` argument value.
+pub fn KernelParams.push_u8(mut p: KernelParams, v: u8)
+    needs { std.Unsafe } fails { cuda.error.Error } {
+    let at = reserve(mut p, 1u64, 1u64)?
+    let addr = p.base + at
+    std.ffi.MutPtr.from_raw<u8>(addr).write(v)
+    record(mut p, addr)?
+}
+
+/// Pushes a device pointer argument (an 8-byte `CUdeviceptr` slot).
+pub fn KernelParams.push_device_ptr(mut p: KernelParams, v: cuda.memory.DevicePtr)
+    needs { std.Unsafe } fails { cuda.error.Error } {
+    KernelParams.push_u64(mut p, v.raw())?
+}
+
+/// `cuMemFreeHost`. Consumes the arena.
+pub fn KernelParams.close(d: cuda.sys.Driver, move p: KernelParams)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let KernelParams { base, cap, used, ptrs } = move p
+    let _ = cap
+    let _ = used
+    let _ = ptrs
+    cuda.error.check(cuda.sys.cuMemFreeHost(d, base))?
+}
+
+/// `cuLaunchKernel` — queues the kernel on `stream` (`None` = legacy default stream).
+/// A kernel fault is reported by the next synchronizing call, not by the launch itself.
+pub fn Function.launch(d: cuda.sys.Driver, f: Function, grid: Grid, block: Block, shared_mem: u32,
+    stream: Option<cuda.stream.StreamRef>, params: KernelParams)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let s: u64 = match stream {
+        .Some(r) => r.raw(),
+        .None => 0u64,
+    }
+    let rc = if params.ptrs.len() == 0u64 {
+        cuda.sys.cuLaunchKernel(d, f.raw, grid.gx, grid.gy, grid.gz, block.bx, block.by, block.bz,
+            shared_mem, s, .None, .None)
+    } else {
+        cuda.sys.cuLaunchKernel(d, f.raw, grid.gx, grid.gy, grid.gz, block.bx, block.by, block.bz,
+            shared_mem, s, .Some(params.ptrs.view_of()), .None)
+    }
+    cuda.error.check(rc)?
+}
+
+// ---- CUfunction_attribute values (cuda.h 13.0.96, CUfunction_attribute_enum) ----
+
+pub const CU_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK: i32 = 0i32
+pub const CU_FUNC_ATTRIBUTE_SHARED_SIZE_BYTES: i32 = 1i32
+pub const CU_FUNC_ATTRIBUTE_CONST_SIZE_BYTES: i32 = 2i32
+pub const CU_FUNC_ATTRIBUTE_LOCAL_SIZE_BYTES: i32 = 3i32
+pub const CU_FUNC_ATTRIBUTE_NUM_REGS: i32 = 4i32
+pub const CU_FUNC_ATTRIBUTE_PTX_VERSION: i32 = 5i32
+pub const CU_FUNC_ATTRIBUTE_BINARY_VERSION: i32 = 6i32
+pub const CU_FUNC_ATTRIBUTE_CACHE_MODE_CA: i32 = 7i32
+pub const CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES: i32 = 8i32
+
+/// `cuFuncGetAttribute`.
+pub fn Function.attribute(d: cuda.sys.Driver, f: Function, attrib: i32) -> i32
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let value: i32 = 0i32
+    cuda.error.check(cuda.sys.cuFuncGetAttribute(d, mut value, attrib, f.raw))?
+    value
+}
+
+/// `cuFuncSetCacheConfig`.
+pub fn Function.set_cache_config(d: cuda.sys.Driver, f: Function, c: cuda.context.CacheConfig)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuFuncSetCacheConfig(d, f.raw, c.code()))?
+}
+
+/// `cuFuncSetSharedMemConfig`.
+pub fn Function.set_shared_memory_config(d: cuda.sys.Driver, f: Function, c: cuda.context.SharedMemoryConfig)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuFuncSetSharedMemConfig(d, f.raw, c.code()))?
+}
+
+/// `cuOccupancyMaxActiveBlocksPerMultiprocessor`.
+pub fn Function.max_active_blocks(d: cuda.sys.Driver, f: Function, block_size: i32, dyn_smem: u64) -> i32
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let blocks: i32 = 0i32
+    cuda.error.check(cuda.sys.cuOccupancyMaxActiveBlocksPerMultiprocessor(d, mut blocks, f.raw, block_size, dyn_smem))?
+    blocks
+}
+
+/// Result of `cuOccupancyMaxPotentialBlockSize`.
+@derive(Copy, Eq)
+pub struct SuggestedLaunch {
+    pub min_grid_size: i32
+    pub block_size: i32
+}
+
+/// `cuOccupancyMaxPotentialBlockSize` (no dynamic-shared-memory callback: `block_to_smem = 0`).
+pub fn Function.suggested_launch_config(d: cuda.sys.Driver, f: Function, dyn_smem: u64, block_size_limit: i32)
+    -> SuggestedLaunch needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let min_grid: i32 = 0i32
+    let block_size: i32 = 0i32
+    cuda.error.check(cuda.sys.cuOccupancyMaxPotentialBlockSize(d, mut min_grid, mut block_size, f.raw, 0u64, dyn_smem, block_size_limit))?
+    SuggestedLaunch { min_grid_size: min_grid, block_size }
+}
+
+/// `cuOccupancyAvailableDynamicSMemPerBlock`.
+pub fn Function.available_dynamic_smem(d: cuda.sys.Driver, f: Function, num_blocks: i32, block_size: i32) -> u64
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let smem: u64 = 0u64
+    cuda.error.check(cuda.sys.cuOccupancyAvailableDynamicSMemPerBlock(d, mut smem, f.raw, num_blocks, block_size))?
+    smem
+}

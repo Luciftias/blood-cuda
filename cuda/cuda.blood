@@ -1,0 +1,35 @@
+/// Entry points: `init` (cuInit) and `driver_version` (cuDriverGetVersion).
+///
+/// Every call takes the `Driver` handle first and runs under the `cuda.sys.CuCall` service
+/// (the root provides `provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall }`).
+namespace cuda;
+
+/// `cuInit(0)`. Idempotent; must be called before any other driver call.
+pub fn init(d: cuda.sys.Driver) -> () needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuInit(d, 0u32))?
+}
+
+/// CUDA driver API version reported by `cuDriverGetVersion` (`13000` = CUDA 13.0).
+@derive(Copy, Eq)
+pub struct ApiVersion {
+    priv version: i32
+}
+
+/// `cuDriverGetVersion`.
+pub fn driver_version(d: cuda.sys.Driver) -> ApiVersion needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let v: i32 = 0i32
+    cuda.error.check(cuda.sys.cuDriverGetVersion(d, mut v))?
+    ApiVersion { version: v }
+}
+
+/// Wraps a raw `cuDriverGetVersion` number (`13000` = 13.0).
+pub fn ApiVersion.from_number(n: i32) -> ApiVersion { ApiVersion { version: n } }
+
+/// Raw version number: `major * 1000 + minor * 10`.
+pub fn ApiVersion.number(v: ApiVersion) -> i32 { v.version }
+
+/// Major version (the `13` in `13.0`).
+pub fn ApiVersion.major(v: ApiVersion) -> i32 { v.version / 1000i32 }
+
+/// Minor version (the `0` in `13.0`).
+pub fn ApiVersion.minor(v: ApiVersion) -> i32 { (v.version % 1000i32) / 10i32 }

@@ -1,0 +1,651 @@
+/// GENERATED table types for `cuda.ptx` from rust-cuda's `crates/ptx/src/types.rs`: token kinds,
+/// keyword tables (`DirectiveKind`, `InstructionKind`, `InstructionOption`, `ReservedType`) and
+/// their `parse` functions. Keywords are matched in lowercase (PTX source is case-sensitive);
+/// the Rust `_1d/_2d/_3d` option variants are named `Dim1d/Dim2d/Dim3d` here.
+/// `TokenValue` stores float/double payloads as raw bits (`FloatBits`/`DoubleBits`) so the enum
+/// stays `Copy + Eq`; `Ident` carries no text (the token's `start..end` span is the text).
+namespace cuda.ptx;
+
+@derive(Copy, Eq, Hash, Show)
+pub enum TokenKind {
+    Directive
+    Instruction
+    Option
+    Ident
+    ParenOpen
+    ParenClose
+    SquareBracketOpen
+    SquareBracketClose
+    CurlyBracketOpen
+    CurlyBracketClose
+    Semicolon
+    Colon
+    Dot
+    Plus
+    Minus
+    Bang
+    Tilde
+    Times
+    Divide
+    Modulo
+    LeftShift
+    RightShift
+    LessThan
+    LessThanOrEqualTo
+    GreaterThan
+    GreaterThanOrEqualTo
+    And
+    Xor
+    Or
+    LogicalAnd
+    LogicalOr
+    QuestionMark
+    Equals
+    NotEquals
+    At
+    Comma
+    Assign
+    String
+    UnsignedInt
+    SignedInt
+    Float
+    Double
+    Type
+}
+
+/// Payload of a token (`None` for punctuation).
+@derive(Copy, Eq, Show)
+pub enum TokenValue {
+    Directive(DirectiveKind)
+    Instruction(InstructionKind)
+    Option(InstructionOption)
+    UnsignedInt(u64)
+    SignedInt(i64)
+    FloatBits(u32)
+    DoubleBits(u64)
+    Type(ReservedType)
+    Ident
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum DirectiveKind {
+    AddressSize
+    Align
+    BranchTargets
+    CallPrototype
+    CallTargets
+    Const
+    Entry
+    Extern
+    File
+    Func
+    Global
+    Loc
+    Local
+    MaxNCtaPerSm
+    MaxNReg
+    MaxNTid
+    MinNCtaPerSm
+    Param
+    Pragma
+    Reg
+    ReqNTid
+    Section
+    Shared
+    Sreg
+    Target
+    Tex
+    Version
+    Visible
+    Weak
+    NoReturn
+}
+
+/// Keyword for `DirectiveKind` (lowercase exact match), or `None`.
+pub fn DirectiveKind.parse(name: str) -> Option<DirectiveKind> {
+    match name {
+        "address_size" => .Some(.AddressSize)
+        "align" => .Some(.Align)
+        "branchtargets" => .Some(.BranchTargets)
+        "callprototype" => .Some(.CallPrototype)
+        "calltargets" => .Some(.CallTargets)
+        "const" => .Some(.Const)
+        "entry" => .Some(.Entry)
+        "extern" => .Some(.Extern)
+        "file" => .Some(.File)
+        "func" => .Some(.Func)
+        "global" => .Some(.Global)
+        "loc" => .Some(.Loc)
+        "local" => .Some(.Local)
+        "maxnctapersm" => .Some(.MaxNCtaPerSm)
+        "maxnreg" => .Some(.MaxNReg)
+        "maxntid" => .Some(.MaxNTid)
+        "minnctapersm" => .Some(.MinNCtaPerSm)
+        "param" => .Some(.Param)
+        "pragma" => .Some(.Pragma)
+        "reg" => .Some(.Reg)
+        "reqntid" => .Some(.ReqNTid)
+        "section" => .Some(.Section)
+        "shared" => .Some(.Shared)
+        "sreg" => .Some(.Sreg)
+        "target" => .Some(.Target)
+        "tex" => .Some(.Tex)
+        "version" => .Some(.Version)
+        "visible" => .Some(.Visible)
+        "weak" => .Some(.Weak)
+        "noreturn" => .Some(.NoReturn)
+        _ => .None
+    }
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum InstructionKind {
+    Abs
+    Activemask
+    Add
+    Addc
+    Alloca
+    And
+    Applypriority
+    Atom
+    Bar
+    Barrier
+    Bfe
+    Bfi
+    Bfind
+    Bra
+    Brev
+    Brkpt
+    Brx
+    Call
+    Clz
+    Cnot
+    Copysign
+    Cos
+    Cp
+    Createpolicy
+    Cvta
+    Discard
+    Div
+    Dp2a
+    Dp4a
+    Ex2
+    Exit
+    Fence
+    Fma
+    Fns
+    Isspacep
+    Istypep
+    Ld
+    Ldmatrix
+    Ldu
+    Lg2
+    Lop3
+    Mad
+    Mad24
+    Madc
+    Match
+    Max
+    Mbarrier
+    Membar
+    Min
+    Mma
+    Mov
+    Mul
+    Mul24
+    Nanosleep
+    Neg
+    Not
+    Or
+    Pmevent
+    Popc
+    Prefetch
+    Prefetchu
+    Prmt
+    Rcp
+    Red
+    Redux
+    Rem
+    Ret
+    Rsqrt
+    Sad
+    Selp
+    Set
+    Setp
+    Shf
+    Shfl
+    Shl
+    Shr
+    Sin
+    Slct
+    Sqrt
+    St
+    Stackrestore
+    Stacksave
+    Sub
+    Subc
+    Suld
+    Suq
+    Sured
+    Sust
+    Tanh
+    Testp
+    Tex
+    Tld4
+    Trap
+    Txq
+    Vabsdiff
+    Vabsdiff2
+    Vabsdiff4
+    Vadd
+    Vadd2
+    Vadd4
+    Vavrg2
+    Vavrg4
+    Vmad
+    Vmax
+    Vmax2
+    Vmax4
+    Vmin
+    Vmin2
+    Vmin4
+    Vote
+    Vset
+    Vset2
+    Vset4
+    Vshl
+    Vshr
+    Vsub
+    Vsub2
+    Vsub4
+    Wmma
+    Xor
+}
+
+/// Keyword for `InstructionKind` (lowercase exact match), or `None`.
+pub fn InstructionKind.parse(name: str) -> Option<InstructionKind> {
+    match name {
+        "abs" => .Some(.Abs)
+        "activemask" => .Some(.Activemask)
+        "add" => .Some(.Add)
+        "addc" => .Some(.Addc)
+        "alloca" => .Some(.Alloca)
+        "and" => .Some(.And)
+        "applypriority" => .Some(.Applypriority)
+        "atom" => .Some(.Atom)
+        "bar" => .Some(.Bar)
+        "barrier" => .Some(.Barrier)
+        "bfe" => .Some(.Bfe)
+        "bfi" => .Some(.Bfi)
+        "bfind" => .Some(.Bfind)
+        "bra" => .Some(.Bra)
+        "brev" => .Some(.Brev)
+        "brkpt" => .Some(.Brkpt)
+        "brx" => .Some(.Brx)
+        "call" => .Some(.Call)
+        "clz" => .Some(.Clz)
+        "cnot" => .Some(.Cnot)
+        "copysign" => .Some(.Copysign)
+        "cos" => .Some(.Cos)
+        "cp" => .Some(.Cp)
+        "createpolicy" => .Some(.Createpolicy)
+        "cvta" => .Some(.Cvta)
+        "discard" => .Some(.Discard)
+        "div" => .Some(.Div)
+        "dp2a" => .Some(.Dp2a)
+        "dp4a" => .Some(.Dp4a)
+        "ex2" => .Some(.Ex2)
+        "exit" => .Some(.Exit)
+        "fence" => .Some(.Fence)
+        "fma" => .Some(.Fma)
+        "fns" => .Some(.Fns)
+        "isspacep" => .Some(.Isspacep)
+        "istypep" => .Some(.Istypep)
+        "ld" => .Some(.Ld)
+        "ldmatrix" => .Some(.Ldmatrix)
+        "ldu" => .Some(.Ldu)
+        "lg2" => .Some(.Lg2)
+        "lop3" => .Some(.Lop3)
+        "mad" => .Some(.Mad)
+        "mad24" => .Some(.Mad24)
+        "madc" => .Some(.Madc)
+        "match" => .Some(.Match)
+        "max" => .Some(.Max)
+        "mbarrier" => .Some(.Mbarrier)
+        "membar" => .Some(.Membar)
+        "min" => .Some(.Min)
+        "mma" => .Some(.Mma)
+        "mov" => .Some(.Mov)
+        "mul" => .Some(.Mul)
+        "mul24" => .Some(.Mul24)
+        "nanosleep" => .Some(.Nanosleep)
+        "neg" => .Some(.Neg)
+        "not" => .Some(.Not)
+        "or" => .Some(.Or)
+        "pmevent" => .Some(.Pmevent)
+        "popc" => .Some(.Popc)
+        "prefetch" => .Some(.Prefetch)
+        "prefetchu" => .Some(.Prefetchu)
+        "prmt" => .Some(.Prmt)
+        "rcp" => .Some(.Rcp)
+        "red" => .Some(.Red)
+        "redux" => .Some(.Redux)
+        "rem" => .Some(.Rem)
+        "ret" => .Some(.Ret)
+        "rsqrt" => .Some(.Rsqrt)
+        "sad" => .Some(.Sad)
+        "selp" => .Some(.Selp)
+        "set" => .Some(.Set)
+        "setp" => .Some(.Setp)
+        "shf" => .Some(.Shf)
+        "shfl" => .Some(.Shfl)
+        "shl" => .Some(.Shl)
+        "shr" => .Some(.Shr)
+        "sin" => .Some(.Sin)
+        "slct" => .Some(.Slct)
+        "sqrt" => .Some(.Sqrt)
+        "st" => .Some(.St)
+        "stackrestore" => .Some(.Stackrestore)
+        "stacksave" => .Some(.Stacksave)
+        "sub" => .Some(.Sub)
+        "subc" => .Some(.Subc)
+        "suld" => .Some(.Suld)
+        "suq" => .Some(.Suq)
+        "sured" => .Some(.Sured)
+        "sust" => .Some(.Sust)
+        "tanh" => .Some(.Tanh)
+        "testp" => .Some(.Testp)
+        "tex" => .Some(.Tex)
+        "tld4" => .Some(.Tld4)
+        "trap" => .Some(.Trap)
+        "txq" => .Some(.Txq)
+        "vabsdiff" => .Some(.Vabsdiff)
+        "vabsdiff2" => .Some(.Vabsdiff2)
+        "vabsdiff4" => .Some(.Vabsdiff4)
+        "vadd" => .Some(.Vadd)
+        "vadd2" => .Some(.Vadd2)
+        "vadd4" => .Some(.Vadd4)
+        "vavrg2" => .Some(.Vavrg2)
+        "vavrg4" => .Some(.Vavrg4)
+        "vmad" => .Some(.Vmad)
+        "vmax" => .Some(.Vmax)
+        "vmax2" => .Some(.Vmax2)
+        "vmax4" => .Some(.Vmax4)
+        "vmin" => .Some(.Vmin)
+        "vmin2" => .Some(.Vmin2)
+        "vmin4" => .Some(.Vmin4)
+        "vote" => .Some(.Vote)
+        "vset" => .Some(.Vset)
+        "vset2" => .Some(.Vset2)
+        "vset4" => .Some(.Vset4)
+        "vshl" => .Some(.Vshl)
+        "vshr" => .Some(.Vshr)
+        "vsub" => .Some(.Vsub)
+        "vsub2" => .Some(.Vsub2)
+        "vsub4" => .Some(.Vsub4)
+        "wmma" => .Some(.Wmma)
+        "xor" => .Some(.Xor)
+        _ => .None
+    }
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum InstructionOption {
+    Row
+    Col
+    M16N16K16
+    F4e
+    B4e
+    Rc8
+    Ecl
+    Ecr
+    Rc16
+    Equ
+    Neu
+    Ltu
+    Leu
+    Gtu
+    Geu
+    Num
+    Nan
+    Sat
+    Eq
+    Ne
+    Lt
+    Le
+    Gt
+    Ge
+    Cf
+    Sf
+    Nsf
+    Lo
+    Ls
+    Hi
+    Hs
+    Rni
+    Rzi
+    Rmi
+    Rpi
+    Rn
+    Rz
+    Rm
+    Rp
+    Ftz
+    Neg
+    Wide
+    Uni
+    Sync
+    Arrive
+    Red
+    Approx
+    Full
+    Any
+    All
+    Ballot
+    Gl
+    Cta
+    Sys
+    Exit
+    Abs
+    To
+    Ca
+    Cg
+    Cs
+    Lu
+    Cv
+    Wb
+    Wt
+    Nc
+    Up
+    Down
+    Bfly
+    Idx
+    Popc
+    And
+    Or
+    Xor
+    Cas
+    Exch
+    Add
+    Inc
+    Dec
+    Min
+    Max
+    Dim1d
+    Dim2d
+    Dim3d
+    Dim0
+    Dim1
+    Dim2
+    DimX
+    DimY
+    DimZ
+    Warp
+    Load
+    Store
+    Volatile
+}
+
+/// Keyword for `InstructionOption` (lowercase exact match), or `None`.
+pub fn InstructionOption.parse(name: str) -> Option<InstructionOption> {
+    match name {
+        "row" => .Some(.Row)
+        "col" => .Some(.Col)
+        "m16n16k16" => .Some(.M16N16K16)
+        "f4e" => .Some(.F4e)
+        "b4e" => .Some(.B4e)
+        "rc8" => .Some(.Rc8)
+        "ecl" => .Some(.Ecl)
+        "ecr" => .Some(.Ecr)
+        "rc16" => .Some(.Rc16)
+        "equ" => .Some(.Equ)
+        "neu" => .Some(.Neu)
+        "ltu" => .Some(.Ltu)
+        "leu" => .Some(.Leu)
+        "gtu" => .Some(.Gtu)
+        "geu" => .Some(.Geu)
+        "num" => .Some(.Num)
+        "nan" => .Some(.Nan)
+        "sat" => .Some(.Sat)
+        "eq" => .Some(.Eq)
+        "ne" => .Some(.Ne)
+        "lt" => .Some(.Lt)
+        "le" => .Some(.Le)
+        "gt" => .Some(.Gt)
+        "ge" => .Some(.Ge)
+        "cf" => .Some(.Cf)
+        "sf" => .Some(.Sf)
+        "nsf" => .Some(.Nsf)
+        "lo" => .Some(.Lo)
+        "ls" => .Some(.Ls)
+        "hi" => .Some(.Hi)
+        "hs" => .Some(.Hs)
+        "rni" => .Some(.Rni)
+        "rzi" => .Some(.Rzi)
+        "rmi" => .Some(.Rmi)
+        "rpi" => .Some(.Rpi)
+        "rn" => .Some(.Rn)
+        "rz" => .Some(.Rz)
+        "rm" => .Some(.Rm)
+        "rp" => .Some(.Rp)
+        "ftz" => .Some(.Ftz)
+        "neg" => .Some(.Neg)
+        "wide" => .Some(.Wide)
+        "uni" => .Some(.Uni)
+        "sync" => .Some(.Sync)
+        "arrive" => .Some(.Arrive)
+        "red" => .Some(.Red)
+        "approx" => .Some(.Approx)
+        "full" => .Some(.Full)
+        "any" => .Some(.Any)
+        "all" => .Some(.All)
+        "ballot" => .Some(.Ballot)
+        "gl" => .Some(.Gl)
+        "cta" => .Some(.Cta)
+        "sys" => .Some(.Sys)
+        "exit" => .Some(.Exit)
+        "abs" => .Some(.Abs)
+        "to" => .Some(.To)
+        "ca" => .Some(.Ca)
+        "cg" => .Some(.Cg)
+        "cs" => .Some(.Cs)
+        "lu" => .Some(.Lu)
+        "cv" => .Some(.Cv)
+        "wb" => .Some(.Wb)
+        "wt" => .Some(.Wt)
+        "nc" => .Some(.Nc)
+        "up" => .Some(.Up)
+        "down" => .Some(.Down)
+        "bfly" => .Some(.Bfly)
+        "idx" => .Some(.Idx)
+        "popc" => .Some(.Popc)
+        "and" => .Some(.And)
+        "or" => .Some(.Or)
+        "xor" => .Some(.Xor)
+        "cas" => .Some(.Cas)
+        "exch" => .Some(.Exch)
+        "add" => .Some(.Add)
+        "inc" => .Some(.Inc)
+        "dec" => .Some(.Dec)
+        "min" => .Some(.Min)
+        "max" => .Some(.Max)
+        "1d" => .Some(.Dim1d)
+        "2d" => .Some(.Dim2d)
+        "3d" => .Some(.Dim3d)
+        "0" => .Some(.Dim0)
+        "1" => .Some(.Dim1)
+        "2" => .Some(.Dim2)
+        "x" => .Some(.DimX)
+        "y" => .Some(.DimY)
+        "z" => .Some(.DimZ)
+        "warp" => .Some(.Warp)
+        "load" => .Some(.Load)
+        "store" => .Some(.Store)
+        "volatile" => .Some(.Volatile)
+        _ => .None
+    }
+}
+
+@derive(Copy, Eq, Hash, Show)
+pub enum ReservedType {
+    S8
+    S16
+    S32
+    S64
+    U8
+    U16
+    U32
+    U64
+    F16
+    F16x2
+    F32
+    F64
+    FF64
+    B8
+    B16
+    B32
+    B64
+    BB64
+    BB128
+    Pred
+    TexRef
+    SamplerRef
+    SurfRef
+    V2
+    V3
+    V4
+}
+
+/// Keyword for `ReservedType` (lowercase exact match), or `None`.
+pub fn ReservedType.parse(name: str) -> Option<ReservedType> {
+    match name {
+        "s8" => .Some(.S8)
+        "s16" => .Some(.S16)
+        "s32" => .Some(.S32)
+        "s64" => .Some(.S64)
+        "u8" => .Some(.U8)
+        "u16" => .Some(.U16)
+        "u32" => .Some(.U32)
+        "u64" => .Some(.U64)
+        "f16" => .Some(.F16)
+        "f16x2" => .Some(.F16x2)
+        "f32" => .Some(.F32)
+        "f64" => .Some(.F64)
+        "ff64" => .Some(.FF64)
+        "b8" => .Some(.B8)
+        "b16" => .Some(.B16)
+        "b32" => .Some(.B32)
+        "b64" => .Some(.B64)
+        "bb64" => .Some(.BB64)
+        "bb128" => .Some(.BB128)
+        "pred" => .Some(.Pred)
+        "texref" => .Some(.TexRef)
+        "samplerref" => .Some(.SamplerRef)
+        "surfref" => .Some(.SurfRef)
+        "v2" => .Some(.V2)
+        "v3" => .Some(.V3)
+        "v4" => .Some(.V4)
+        _ => .None
+    }
+}
+

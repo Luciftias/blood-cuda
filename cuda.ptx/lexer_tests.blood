@@ -1,0 +1,184 @@
+/// Lexer tests for `cuda.ptx` (ported from rust-cuda's `crates/ptx/src/lexer_tests.rs`, with the
+/// fixes noted in `lexer.blood`). Keyword-table coverage lives in `tables_tests.blood`.
+namespace cuda.ptx;
+
+priv fn kinds_of(src: str) -> Vec<TokenKind> fails { LexError } {
+    let bytes: Vec<u8> = std.bytes.of_str(src)
+    let toks = tokenize(bytes.view_of())?
+    let out: Vec<TokenKind> = Vec.with_capacity(toks.len())
+    for t in toks { out.push(t.kind) }
+    out
+}
+
+priv fn values_of(src: str) -> Vec<Option<TokenValue>> fails { LexError } {
+    let bytes: Vec<u8> = std.bytes.of_str(src)
+    let toks = tokenize(bytes.view_of())?
+    let out: Vec<Option<TokenValue>> = Vec.with_capacity(toks.len())
+    for t in toks { out.push(t.value) }
+    out
+}
+
+test "ptx lexer: punctuation" {
+    let want: Vec<TokenKind> = [
+        .ParenOpen, .ParenClose, .SquareBracketOpen, .SquareBracketClose, .CurlyBracketOpen,
+        .CurlyBracketClose, .Semicolon, .Colon, .Dot, .Plus, .Minus, .Bang, .Tilde, .Times,
+        .Divide, .Modulo, .LeftShift, .RightShift, .LessThan, .LessThanOrEqualTo, .GreaterThan,
+        .GreaterThanOrEqualTo, .And, .Xor, .Or, .LogicalAnd, .LogicalOr, .QuestionMark, .Assign,
+        .Equals, .NotEquals, .At, .Comma,
+    ]
+    let got = kinds_of("() [] {} ; : . + - ! ~ * / % << >> < <= > >= & ^ | && || ? = == != @ ,")?
+    assert got == want
+}
+
+test "ptx lexer: idents (plain, % regs, $ and _ starters)" {
+    let got = kinds_of("foo foo3 %foo %bar3 %bar3_$$ $$foo3_ _bar_")?
+    let want: Vec<TokenKind> = [.Ident, .Ident, .Ident, .Ident, .Ident, .Ident, .Ident]
+    assert got == want
+    let vals = values_of("foo %r1")?
+    assert vals[0] == .Some(.Ident)
+    assert vals[1] == .Some(.Ident)
+}
+
+test "ptx lexer: directives produce Directive values" {
+    let vals = values_of(".version .target .address_size .entry .reg")?
+    assert vals[0] == .Some(.Directive(.Version))
+    assert vals[1] == .Some(.Directive(.Target))
+    assert vals[2] == .Some(.Directive(.AddressSize))
+    assert vals[3] == .Some(.Directive(.Entry))
+    assert vals[4] == .Some(.Directive(.Reg))
+}
+
+test "ptx lexer: instruction, option and reserved type values in a statement" {
+    let got = kinds_of("ld.param.u64 %rd1, [sum_param_0];")?
+    let want: Vec<TokenKind> = [
+        .Instruction, .Directive, .Type, .Ident, .Comma, .SquareBracketOpen, .Ident,
+        .SquareBracketClose, .Semicolon,
+    ]
+    assert got == want
+    let vals = values_of("ld.param.u64 %rd1")?
+    assert vals[0] == .Some(.Instruction(.Ld))
+    assert vals[1] == .Some(.Directive(.Param))
+    assert vals[2] == .Some(.Type(.U64))
+
+    let v2 = values_of("bra.uni done;")?
+    assert v2[0] == .Some(.Instruction(.Bra))
+    assert v2[1] == .Some(.Option(.Uni))
+    assert v2[2] == .Some(.Ident)
+    assert v2[3] == .None
+}
+
+test "ptx lexer: integer, float and double literals" {
+    let vals = values_of("42 0x10 0b101 07 1.5 0f3f800000 1U 0d3ff0000000000000")?
+    assert vals[0] == .Some(.SignedInt(42i64))
+    assert vals[1] == .Some(.SignedInt(16i64))
+    assert vals[2] == .Some(.SignedInt(5i64))
+    assert vals[3] == .Some(.SignedInt(7i64))
+    assert vals[4] == .Some(.DoubleBits(0x3FF8_0000_0000_0000u64))
+    assert vals[5] == .Some(.FloatBits(0x3f80_0000u32))
+    assert vals[6] == .Some(.UnsignedInt(1u64))
+    assert vals[7] == .Some(.DoubleBits(0x3FF0_0000_0000_0000u64))
+    let kinds = kinds_of("42 1.5 0f3f800000 1U")?
+    let want: Vec<TokenKind> = [.SignedInt, .Double, .Float, .UnsignedInt]
+    assert kinds == want
+}
+
+test "ptx lexer: string literals and escapes" {
+    let got = kinds_of("\"hi\" \"a\\\"b\"")?
+    let want: Vec<TokenKind> = [.String, .String]
+    assert got == want
+}
+
+test "ptx lexer: line and block comments are skipped" {
+    let got = kinds_of("// c\nadd /* block */ sub")?
+    let want: Vec<TokenKind> = [.Instruction, .Instruction]
+    assert got == want
+    let vals = values_of("// x\r\nadd")?
+    assert vals[0] == .Some(.Instruction(.Add))
+}
+
+test "ptx lexer: .0/.1/.2 modifier after `=` inside braces, plain dot-number otherwise" {
+    let vals = values_of("a = {.0}; add .0")?
+    // tokens: a, =, {, .0(option), }, ;, add, .0(double)
+    let got = kinds_of("a = {.0}; add .0")?
+    let want: Vec<TokenKind> = [
+        .Ident, .Assign, .CurlyBracketOpen, .Option, .CurlyBracketClose, .Semicolon, .Instruction,
+        .Double,
+    ]
+    assert got == want
+    assert vals[3] == .Some(.Option(.Dim0))
+    assert vals[7] == .Some(.DoubleBits(0u64))
+}
+
+test "ptx lexer: token spans are byte offsets" {
+    let bytes: Vec<u8> = std.bytes.of_str("add %r1")
+    let toks = tokenize(bytes.view_of())?
+    assert toks.len() == 2u64
+    assert toks[0].start == 0u64 && toks[0].end == 3u64
+    assert toks[1].start == 4u64 && toks[1].end == 7u64
+}
+
+priv fn expect_lex_error(src: [u8], want_at: u64) needs { std.r#test.Asserts } {
+    let res: Result<Vec<Token>, LexError> = try tokenize(src)
+    match res {
+        .Ok(_) => assert false,
+        .Err(e) => assert e.at == want_at,
+    }
+}
+
+test "ptx lexer: errors carry the byte offset" {
+    let b1: Vec<u8> = [0xC2u8, 0xA7u8]
+    expect_lex_error(b1.view_of(), 0u64)
+    let b2: Vec<u8> = std.bytes.of_str(".nope")
+    expect_lex_error(b2.view_of(), 0u64)
+    let b3: Vec<u8> = std.bytes.of_str("\"abc")
+    expect_lex_error(b3.view_of(), 0u64)
+    let b4: Vec<u8> = std.bytes.of_str("/* open")
+    expect_lex_error(b4.view_of(), 0u64)
+    let b5: Vec<u8> = std.bytes.of_str("add @")
+    let ok = try tokenize(b5.view_of())
+    match ok {
+        .Ok(toks) => assert toks.len() == 2u64,
+        .Err(_) => assert false,
+    }
+}
+
+test "ptx lexer: the hand-written sum_sm61.ptx fixture lexes cleanly" {
+    let ptx: str = """
+.version 6.1
+.target sm_61
+.address_size 64
+
+.visible .entry sum(
+    .param .u64 sum_param_0,
+    .param .u64 sum_param_1,
+    .param .u64 sum_param_2,
+    .param .u32 sum_param_3
+)
+{
+    .reg .pred %p<2>;
+    .reg .f32 %f<4>;
+    .reg .b32 %r<6>;
+    .reg .b64 %rd<8>;
+
+    ld.param.u64 %rd1, [sum_param_0];
+    mov.u32 %r2, %ctaid.x;
+    mad.lo.s32 %r5, %r2, %r3, %r4;
+    setp.ge.s32 %p1, %r5, %r1;
+    @%p1 bra done;
+    mul.wide.s32 %rd4, %r5, 4;
+    add.s64 %rd5, %rd1, %rd4;
+    add.f32 %f3, %f1, %f2;
+    st.global.f32 [%rd7], %f3;
+done:
+    ret;
+}
+"""
+    let bytes: Vec<u8> = std.bytes.of_str(ptx)
+    let toks = tokenize(bytes.view_of())?
+    assert toks.len() > 50u64
+    // the first three tokens are the .version directive with its 6.1 double literal
+    assert toks[0].kind == .Directive
+    assert toks[1].kind == .Double
+    assert toks[2].kind == .Directive
+    assert toks[3].kind == .Ident
+}

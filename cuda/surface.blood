@@ -1,0 +1,35 @@
+/// Surface objects: `cuSurfObjectCreate`, `cuSurfObjectDestroy`, `cuSurfObjectGetResourceDesc`.
+namespace cuda.surface;
+
+/// Owned `CUsurfObject` (`cuSurfObjectCreate` / `cuSurfObjectDestroy`). Linear.
+pub linear struct SurfaceObject {
+    priv raw: u64
+}
+
+/// Raw `CUsurfObject`.
+pub fn SurfaceObject.raw(s: SurfaceObject) -> u64 { s.raw }
+
+/// `cuSurfObjectCreate` over a CUDA array (`CU_RESOURCE_TYPE_ARRAY` resource descriptor).
+pub fn SurfaceObject.create_array(d: cuda.sys.Driver, array: cuda.array.DeviceArray) -> SurfaceObject
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let res: Vec<u64> = cuda.texture.array_resource_desc(array)
+    let raw: u64 = 0u64
+    cuda.error.check(cuda.sys.cuSurfObjectCreate(d, mut raw, res.view_of()))?
+    if raw == 0u64 { fail .NullHandle { what: "CUsurfObject" } }
+    SurfaceObject { raw }
+}
+
+/// `cuSurfObjectDestroy`. Consumes the surface object.
+pub fn SurfaceObject.destroy(d: cuda.sys.Driver, move s: SurfaceObject)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let SurfaceObject { raw } = move s
+    cuda.error.check(cuda.sys.cuSurfObjectDestroy(d, raw))?
+}
+
+/// `cuSurfObjectGetResourceDesc`.
+pub fn SurfaceObject.resource_desc(d: cuda.sys.Driver, s: SurfaceObject) -> cuda.texture.ResourceDesc
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let w: Vec<u64> = Vec.filled(cuda.texture.RESOURCE_DESC_WORDS, 0u64)
+    cuda.error.check(cuda.sys.cuSurfObjectGetResourceDesc(d, mut w.items.slice_mut(0u64, cuda.texture.RESOURCE_DESC_WORDS), s.raw))?
+    cuda.texture.decode_resource_desc(w.view_of())
+}

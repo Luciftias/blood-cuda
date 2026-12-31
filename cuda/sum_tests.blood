@@ -1,0 +1,345 @@
+/// M1 live tests on the GTX 1060: device buffers, KernelParams, kernel launch, events, streams,
+/// 2D copy, JIT linking, async allocation, locked and managed memory.
+namespace cuda;
+
+priv const SUM_PTX: str = """
+.version 6.1
+.target sm_61
+.address_size 64
+
+.visible .entry sum(
+    .param .u64 sum_param_0,
+    .param .u64 sum_param_1,
+    .param .u64 sum_param_2,
+    .param .u32 sum_param_3
+)
+{
+    .reg .pred %p<2>;
+    .reg .f32 %f<4>;
+    .reg .b32 %r<6>;
+    .reg .b64 %rd<8>;
+
+    ld.param.u64 %rd1, [sum_param_0];
+    ld.param.u64 %rd2, [sum_param_1];
+    ld.param.u64 %rd3, [sum_param_2];
+    ld.param.u32 %r1, [sum_param_3];
+
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.s32 %r5, %r2, %r3, %r4;
+    setp.ge.s32 %p1, %r5, %r1;
+    @%p1 bra done;
+
+    mul.wide.s32 %rd4, %r5, 4;
+    add.s64 %rd5, %rd1, %rd4;
+    add.s64 %rd6, %rd2, %rd4;
+    add.s64 %rd7, %rd3, %rd4;
+    ld.global.f32 %f1, [%rd5];
+    ld.global.f32 %f2, [%rd6];
+    add.f32 %f3, %f1, %f2;
+    st.global.f32 [%rd7], %f3;
+done:
+    ret;
+}
+"""
+
+test "M1: sum kernel end-to-end with DeviceBuffer, KernelParams and events" {
+    provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let m = cuda.module.Module.from_ptx(d, SUM_PTX)?
+        defer cuda.module.Module.unload(d, move m)?
+        let f = cuda.module.Module.function(d, m, c"sum")?
+
+        let n: u64 = 1024u64
+        let xs: Vec<f32> = Vec.with_capacity(n)
+        let ys: Vec<f32> = Vec.with_capacity(n)
+        for i in 0..n {
+            xs.push((i % 17u64).to_f32())
+            ys.push(((i * 3u64) % 11u64).to_f32())
+        }
+
+        let bx = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+        defer cuda.memory.DeviceBuffer.free(d, move bx)?
+        let by = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+        defer cuda.memory.DeviceBuffer.free(d, move by)?
+        let bo = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+        defer cuda.memory.DeviceBuffer.free(d, move bo)?
+        assert cuda.memory.DeviceBuffer.len(bx) == n
+
+        cuda.memory.copy_htod_f32(d, bx.ptr(), xs.view_of())?
+        cuda.memory.copy_htod_f32(d, by.ptr(), ys.view_of())?
+
+        let params = cuda.function.KernelParams.new(d)?
+        defer cuda.function.KernelParams.close(d, move params)?
+        cuda.function.KernelParams.push_device_ptr(mut params, bx.ptr())?
+        cuda.function.KernelParams.push_device_ptr(mut params, by.ptr())?
+        cuda.function.KernelParams.push_device_ptr(mut params, bo.ptr())?
+        cuda.function.KernelParams.push_u32(mut params, n.to_u32())?
+        assert cuda.function.KernelParams.count(params) == 4u64
+
+        let start = cuda.event.Event.create(d, cuda.event.EventFlags.default())?
+        defer cuda.event.Event.close(d, move start)?
+        let stop = cuda.event.Event.create(d, cuda.event.EventFlags.default())?
+        defer cuda.event.Event.close(d, move stop)?
+
+        cuda.event.Event.record(d, start, .None)?
+        cuda.function.Function.launch(d, f, cuda.function.Grid.x(4u32), cuda.function.Block.x(256u32),
+            0u32, .None, params)?
+        cuda.event.Event.record(d, stop, .None)?
+        cuda.event.Event.synchronize(d, stop)?
+        let ms = cuda.event.Event.elapsed_f32(d, start, stop)?
+        assert ms >= 0.0f32
+
+        let got: Vec<f32> = Vec.filled(n, 0.0f32)
+        cuda.memory.copy_dtoh_f32(d, bo.ptr(), mut got.items.slice_mut(0u64, n))?
+        for i in 0..n {
+            assert got[i] == xs[i] + ys[i]
+        }
+    }
+}
+
+test "M1: Module.from_ptx_with (OptLevel 0), module attribute and function attributes" {
+    provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let opts: Vec<cuda.module.ModuleJitOption> = [cuda.module.ModuleJitOption.OptLevel(0u32)]
+        let m = cuda.module.Module.from_ptx_with(d, SUM_PTX, opts.view_of())?
+        defer cuda.module.Module.unload(d, move m)?
+        let f = cuda.module.Module.function(d, m, c"sum")?
+        let max_threads = cuda.function.Function.attribute(d, f, cuda.function.CU_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK)?
+        assert max_threads > 0i32
+        let regs = cuda.function.Function.attribute(d, f, cuda.function.CU_FUNC_ATTRIBUTE_NUM_REGS)?
+        assert regs > 0i32
+        let launch = cuda.function.Function.suggested_launch_config(d, f, 0u64, 0i32)?
+        assert launch.block_size > 0i32
+        let blocks = cuda.function.Function.max_active_blocks(d, f, 256i32, 0u64)?
+        assert blocks >= 1i32
+    }
+}
+
+test "M1: non-blocking stream launch, query, wait_event and flags" {
+    provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let m = cuda.module.Module.from_ptx(d, SUM_PTX)?
+        defer cuda.module.Module.unload(d, move m)?
+        let f = cuda.module.Module.function(d, m, c"sum")?
+
+        let s = cuda.stream.Stream.create(d, cuda.stream.StreamFlags.non_blocking())?
+        defer cuda.stream.Stream.close(d, move s)?
+        let sref = cuda.stream.Stream.ref(s)
+        assert cuda.stream.Stream.flags(d, s)?.bits() == 1u32
+        let prio = cuda.stream.Stream.priority(d, s)?
+        assert prio == 0i32
+
+        let n: u64 = 256u64
+        let bx = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+        defer cuda.memory.DeviceBuffer.free(d, move bx)?
+        let by = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+        defer cuda.memory.DeviceBuffer.free(d, move by)?
+        let bo = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+        defer cuda.memory.DeviceBuffer.free(d, move bo)?
+
+        let params = cuda.function.KernelParams.new(d)?
+        defer cuda.function.KernelParams.close(d, move params)?
+        cuda.function.KernelParams.push_device_ptr(mut params, bx.ptr())?
+        cuda.function.KernelParams.push_device_ptr(mut params, by.ptr())?
+        cuda.function.KernelParams.push_device_ptr(mut params, bo.ptr())?
+        cuda.function.KernelParams.push_u32(mut params, n.to_u32())?
+
+        cuda.function.Function.launch(d, f, cuda.function.Grid.x(1u32), cuda.function.Block.x(256u32),
+            0u32, .Some(sref), params)?
+
+        let done = cuda.event.Event.create(d, cuda.event.EventFlags.default())?
+        defer cuda.event.Event.close(d, move done)?
+        cuda.event.Event.record(d, done, .Some(sref))?
+        cuda.stream.Stream.wait_event(d, s, done)?
+
+        let wait = cuda.stream.Stream.create(d, cuda.stream.StreamFlags.default())?
+        defer cuda.stream.Stream.close(d, move wait)?
+        cuda.stream.Stream.wait_event(d, wait, done)?
+        cuda.stream.Stream.synchronize(d, wait)?
+        assert cuda.stream.Stream.query(d, wait)? == true
+        cuda.event.Event.synchronize(d, done)?
+        assert cuda.event.Event.query(d, done)? == cuda.event.EventStatus.Complete
+    }
+}
+
+test "M1: cuMemcpy2D_v2 device-to-device round-trip through the CUDA_MEMCPY2D struct" {
+    provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let host: Vec<u32> = Vec.with_capacity(32u64)
+        for i in 0..32u64 { host.push(i.to_u32()) }
+        let src = cuda.memory.DeviceBuffer.zeroed<u32>(d, 32u64)?
+        defer cuda.memory.DeviceBuffer.free(d, move src)?
+        let dst = cuda.memory.DeviceBuffer.zeroed<u32>(d, 32u64)?
+        defer cuda.memory.DeviceBuffer.free(d, move dst)?
+        cuda.memory.copy_htod_u32(d, src.ptr(), host.view_of())?
+
+        let c2d = cuda.memory.Memcpy2D {
+            src_x_in_bytes: 0u64,
+            src_y: 0u64,
+            src_memory_type: cuda.sys.CU_MEMORYTYPE_DEVICE,
+            src_host: 0u64,
+            src_device: src.ptr().raw(),
+            src_array: 0u64,
+            src_pitch: 32u64,
+            dst_x_in_bytes: 0u64,
+            dst_y: 0u64,
+            dst_memory_type: cuda.sys.CU_MEMORYTYPE_DEVICE,
+            dst_host: 0u64,
+            dst_device: dst.ptr().raw(),
+            dst_array: 0u64,
+            dst_pitch: 32u64,
+            width_in_bytes: 32u64,
+            height: 4u64,
+        }
+        cuda.memory.memcpy_2d(d, c2d)?
+
+        let got: Vec<u32> = Vec.filled(32u64, 0u32)
+        cuda.memory.copy_dtoh_u32(d, dst.ptr(), mut got.items.slice_mut(0u64, 32u64))?
+        for i in 0..32u64 {
+            assert got[i] == host[i]
+        }
+    }
+}
+
+test "M1: cuLinkCreate_v2 / cuLinkAddData_v2 / cuLinkComplete JIT-links PTX into a loadable cubin" {
+    provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let l = cuda.link.Linker.create(d)?
+        defer cuda.link.Linker.close(d, move l)?
+        cuda.link.Linker.add_ptx(d, mut l, c"add.ptx", SUM_PTX)?
+        let cubin = cuda.link.Linker.complete(d, l)?
+        assert cubin.len() > 0u64
+        assert cubin[0] == 0x7fu8
+
+        let m = cuda.module.Module.from_cubin(d, cubin.view_of())?
+        defer cuda.module.Module.unload(d, move m)?
+        let f = cuda.module.Module.function(d, m, c"sum")?
+        let max_threads = cuda.function.Function.attribute(d, f, cuda.function.CU_FUNC_ATTRIBUTE_MAX_THREADS_PER_BLOCK)?
+        assert max_threads > 0i32
+    }
+}
+
+test "M1: async allocation, fills, mem_get_info, locked and managed memory" {
+    provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let info = cuda.memory.mem_get_info(d)?
+        assert info.total == 6442319872u64
+        assert info.free > 0u64
+
+        let ab = cuda.memory.DeviceBuffer.alloc_async<u32>(d, 256u64, cuda.stream.StreamRef.none())?
+        defer cuda.memory.DeviceBuffer.free_async(d, move ab, cuda.stream.StreamRef.none())?
+        cuda.memory.DeviceBuffer.fill32(d, ab, 0xdeadbeefu32)?
+        cuda.context.Context.synchronize(d)?
+
+        let plain = cuda.memory.DeviceBuffer.zeroed<u64>(d, 8u64)?
+        defer cuda.memory.DeviceBuffer.free(d, move plain)?
+        cuda.memory.DeviceBuffer.fill16(d, plain, 0x1234u16)?
+        let got: Vec<u64> = Vec.filled(8u64, 0u64)
+        cuda.memory.copy_dtoh_u64(d, plain.ptr(), mut got.items.slice_mut(0u64, 8u64))?
+        assert got[0] == 0x1234123412341234u64
+
+        let lb = cuda.memory.LockedBuffer.new(d, 64u64)?
+        defer cuda.memory.LockedBuffer.free(d, move lb)?
+        let src4: Vec<u8> = [10u8, 20u8, 30u8, 40u8]
+        cuda.memory.LockedBuffer.write_bytes(mut lb, 0u64, src4.view_of())?
+        let lbgot: Vec<u8> = Vec.filled(4u64, 0u8)
+        cuda.memory.LockedBuffer.read_bytes(lb, 0u64, mut lbgot.items.slice_mut(0u64, 4u64))?
+        assert lbgot[0] == 10u8 && lbgot[3] == 40u8
+
+        let ub = cuda.memory.UnifiedBuffer.new(d, 64u64)?
+        defer cuda.memory.UnifiedBuffer.free(d, move ub)?
+        let usrc: Vec<u8> = [1u8, 2u8, 3u8, 4u8]
+        cuda.memory.UnifiedBuffer.copy_from_bytes(d, ub, 0u64, usrc.view_of())?
+        cuda.memory.UnifiedBuffer.advise(d, ub, cuda.memory.MemoryAdvise.SetReadMostly, cuda.memory.MemLocation.device(0))?
+        // cuMemPrefetchAsync_v2 answers CUDA_ERROR_INVALID_DEVICE (101) on this WDDM / Pascal
+        // machine (ctypes probe: same result with a correct CUmemLocation); accept either outcome.
+        let pf: Result<(), cuda.error.Error> = try cuda.memory.UnifiedBuffer.prefetch_async(d, ub, cuda.memory.MemLocation.device(0), .None)
+        match pf {
+            .Ok(_) => (),
+            .Err(e) => match cuda.error.Error.code(e) {
+                .Some(code) => assert code == 101u32,
+                .None => assert false,
+            },
+        }
+        cuda.context.Context.synchronize(d)?
+        let ugot: Vec<u8> = Vec.filled(4u64, 0u8)
+        cuda.memory.UnifiedBuffer.copy_to_bytes(d, ub, 0u64, mut ugot.items.slice_mut(0u64, 4u64))?
+        assert ugot[0] == 1u8 && ugot[3] == 4u8
+    }
+}
+
+test "M1: loading a garbage cubin fails with a CUresult error (no trap)" {
+    provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let bad: Vec<u8> = [1u8, 2u8, 3u8, 4u8, 5u8, 6u8, 7u8, 8u8]
+        let r: Result<cuda.module.Module, cuda.error.Error> = try cuda.module.Module.from_cubin(d, bad.view_of())
+        match r {
+            .Ok(m) => {
+                cuda.module.Module.unload(d, move m)?
+                assert false
+            }
+            .Err(e) => match cuda.error.Error.code(e) {
+                .Some(code) => assert code > 0u32,
+                .None => assert false,
+            },
+        }
+    }
+}

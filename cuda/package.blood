@@ -1,0 +1,24 @@
+/// `cuda`: CUDA Driver API bindings in Blood. The driver (`nvcuda.dll`) is opened at run time with
+/// `LoadLibraryExA` + `GetProcAddress`; nothing CUDA is linked at build time.
+///
+/// Trust boundary: loading `nvcuda.dll` runs trusted native code with the host process privileges.
+/// Wrappers validate handles, lengths and casts, but device pointers (`DevicePtr`) cannot be
+/// validated: a forged or stale device pointer is the caller's responsibility.
+///
+/// FFI: `@indirect` ops (one per driver symbol, `cuda/sys_gen.blood`) plus the kernel32 loader
+/// calls. Callers wire `provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall }` at their root
+/// and opt in with `Dep { name: "cuda", allow_ffi: true }`.
+Package {
+    name: "cuda"
+    caps: []
+    test_caps: [.Stdio, .Fs]
+    ffi: Ffi {
+        symbols: [
+            "@indirect",
+            "LoadLibraryExA",
+            "GetModuleHandleA",
+            "GetProcAddress",
+            "FreeLibrary",
+        ]
+    }
+}

@@ -1,0 +1,323 @@
+/// Contexts and primary contexts: `cuCtxCreate_v4`, `cuCtxDestroy_v2`, the per-thread current
+/// context calls, cache/shared-memory config, resource limits and the primary-context API.
+///
+/// The CUDA current context is per thread: `Context.set_current` / `push` / `pop` affect only the
+/// calling thread.
+namespace cuda.context;
+
+/// `CUctx_flags` bits (cuda.h `CUctx_flags_enum`).
+@derive(Copy, Eq)
+pub struct ContextFlags {
+    priv bits: u32
+}
+
+/// `CU_CTX_SCHED_AUTO` (0).
+pub fn ContextFlags.auto() -> ContextFlags { ContextFlags { bits: cuda.sys.CU_CTX_SCHED_AUTO } }
+/// `CU_CTX_SCHED_SPIN`.
+pub fn ContextFlags.spin() -> ContextFlags { ContextFlags { bits: cuda.sys.CU_CTX_SCHED_SPIN } }
+/// `CU_CTX_SCHED_YIELD`.
+pub fn ContextFlags.sched_yield() -> ContextFlags { ContextFlags { bits: cuda.sys.CU_CTX_SCHED_YIELD } }
+/// `CU_CTX_SCHED_BLOCKING_SYNC`.
+pub fn ContextFlags.blocking_sync() -> ContextFlags { ContextFlags { bits: cuda.sys.CU_CTX_SCHED_BLOCKING_SYNC } }
+/// `CU_CTX_MAP_HOST`.
+pub fn ContextFlags.map_host() -> ContextFlags { ContextFlags { bits: cuda.sys.CU_CTX_MAP_HOST } }
+/// Raw flag bits.
+pub fn ContextFlags.bits(f: ContextFlags) -> u32 { f.bits }
+/// Combines two flag sets (`a | b`).
+pub fn ContextFlags.or(a: ContextFlags, b: ContextFlags) -> ContextFlags { ContextFlags { bits: a.bits | b.bits } }
+
+/// `CUfunc_cache` (cuda.h `CUfunc_cache_enum`).
+@derive(Copy, Eq)
+pub enum CacheConfig { PreferNone, PreferShared, PreferL1, PreferEqual }
+
+/// `CUfunc_cache` value.
+pub fn CacheConfig.code(c: CacheConfig) -> i32 {
+    match c {
+        .PreferNone => 0i32
+        .PreferShared => 1i32
+        .PreferL1 => 2i32
+        .PreferEqual => 3i32
+    }
+}
+
+/// `CacheConfig` for a `CUfunc_cache` value.
+pub fn CacheConfig.from_code(n: i32) -> Option<CacheConfig> {
+    match n {
+        0i32 => .Some(.PreferNone)
+        1i32 => .Some(.PreferShared)
+        2i32 => .Some(.PreferL1)
+        3i32 => .Some(.PreferEqual)
+        _ => .None
+    }
+}
+
+/// `CUsharedconfig` (cuda.h `CUsharedconfig_enum`).
+@derive(Copy, Eq)
+pub enum SharedMemoryConfig { DefaultBankSize, FourByteBankSize, EightByteBankSize }
+
+/// `CUsharedconfig` value.
+pub fn SharedMemoryConfig.code(c: SharedMemoryConfig) -> i32 {
+    match c {
+        .DefaultBankSize => 0i32
+        .FourByteBankSize => 1i32
+        .EightByteBankSize => 2i32
+    }
+}
+
+/// `SharedMemoryConfig` for a `CUsharedconfig` value.
+pub fn SharedMemoryConfig.from_code(n: i32) -> Option<SharedMemoryConfig> {
+    match n {
+        0i32 => .Some(.DefaultBankSize)
+        1i32 => .Some(.FourByteBankSize)
+        2i32 => .Some(.EightByteBankSize)
+        _ => .None
+    }
+}
+
+/// `CUlimit` (cuda.h `CUlimit_enum`): `Context.get_limit` / `Context.set_limit`.
+@derive(Copy, Eq)
+pub enum ResourceLimit {
+    StackSize
+    PrintfFifoSize
+    MallocHeapSize
+    DevRuntimeSyncDepth
+    DevRuntimePendingLaunchCount
+    MaxL2FetchGranularity
+    PersistingL2CacheSize
+}
+
+/// `CUlimit` value.
+pub fn ResourceLimit.code(l: ResourceLimit) -> i32 {
+    match l {
+        .StackSize => cuda.sys.CU_LIMIT_STACK_SIZE
+        .PrintfFifoSize => cuda.sys.CU_LIMIT_PRINTF_FIFO_SIZE
+        .MallocHeapSize => cuda.sys.CU_LIMIT_MALLOC_HEAP_SIZE
+        .DevRuntimeSyncDepth => cuda.sys.CU_LIMIT_DEV_RUNTIME_SYNC_DEPTH
+        .DevRuntimePendingLaunchCount => cuda.sys.CU_LIMIT_DEV_RUNTIME_PENDING_LAUNCH_COUNT
+        .MaxL2FetchGranularity => cuda.sys.CU_LIMIT_MAX_L2_FETCH_GRANULARITY
+        .PersistingL2CacheSize => cuda.sys.CU_LIMIT_PERSISTING_L2_CACHE_SIZE
+    }
+}
+
+/// Least / greatest stream priorities for the current context (`int`, lower value = higher
+/// priority; see `cuCtxGetStreamPriorityRange`).
+@derive(Copy, Eq)
+pub struct StreamPriorityRange {
+    pub least: i32
+    pub greatest: i32
+}
+
+/// Owned CUDA context (`cuCtxCreate_v4` / `cuCtxDestroy_v2`). Linear.
+pub linear struct Context {
+    priv raw: u64
+}
+
+/// Raw `CUcontext`.
+pub fn Context.raw(c: Context) -> u64 { c.raw }
+
+/// Non-owning borrow token for a `CUcontext` (copyable).
+@derive(Copy, Eq)
+@repr(transparent)
+pub struct ContextRef {
+    priv raw: u64
+}
+
+/// Raw `CUcontext`.
+pub fn ContextRef.raw(c: ContextRef) -> u64 { c.raw }
+
+/// The `NULL` context token (legacy default context).
+pub fn ContextRef.null() -> ContextRef { ContextRef { raw: 0u64 } }
+
+/// Borrows a context as a `ContextRef`.
+pub fn Context.ref(c: Context) -> ContextRef { ContextRef { raw: c.raw } }
+
+/// `cuCtxCreate_v4` with default flags (`CU_CTX_SCHED_AUTO`).
+/// The `CUctxCreateParams*` argument is `NULL` (accepted by the driver, probe-verified).
+pub fn Context.create(d: cuda.sys.Driver, device: cuda.device.Device) -> Context
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    Context.create_with_flags(d, device, ContextFlags.auto())?
+}
+
+/// `cuCtxCreate_v4(&ctx, NULL, flags, device)`.
+pub fn Context.create_with_flags(d: cuda.sys.Driver, device: cuda.device.Device, flags: ContextFlags) -> Context
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let raw: u64 = 0u64
+    cuda.error.check(cuda.sys.cuCtxCreate_v4(d, mut raw, 0u64, flags.bits, device.ordinal()))?
+    if raw == 0u64 { fail .NullHandle { what: "CUcontext" } }
+    Context { raw }
+}
+
+/// Legacy three-argument context creation (`cuCtxCreate_v2(&ctx, flags, device)`), kept for
+/// pre-CUDA-13 callers. The new context becomes current, like `Context.create`.
+pub fn Context.create_legacy(d: cuda.sys.Driver, device: cuda.device.Device, flags: ContextFlags) -> Context
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let raw: u64 = 0u64
+    cuda.error.check(cuda.sys.cuCtxCreate_v2(d, mut raw, flags.bits, device.ordinal()))?
+    if raw == 0u64 { fail .NullHandle { what: "CUcontext" } }
+    Context { raw }
+}
+
+/// `cuCtxDestroy_v2`. Consumes the context.
+pub fn Context.close(d: cuda.sys.Driver, move c: Context) -> () needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let Context { raw } = move c
+    cuda.error.check(cuda.sys.cuCtxDestroy_v2(d, raw))?
+}
+
+/// `cuCtxGetCurrent` on the calling thread.
+pub fn Context.current(d: cuda.sys.Driver) -> Option<ContextRef>
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let raw: u64 = 0u64
+    cuda.error.check(cuda.sys.cuCtxGetCurrent(d, mut raw))?
+    if raw == 0u64 { .None } else { .Some(ContextRef { raw }) }
+}
+
+/// `cuCtxSetCurrent` on the calling thread (`ContextRef.null()` clears it).
+pub fn Context.set_current(d: cuda.sys.Driver, c: ContextRef)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuCtxSetCurrent(d, c.raw))?
+}
+
+/// Clears the calling thread's current context (`cuCtxSetCurrent(NULL)`).
+pub fn Context.clear_current(d: cuda.sys.Driver) needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    Context.set_current(d, ContextRef.null())?
+}
+
+/// `cuCtxPushCurrent_v2`.
+pub fn Context.push(d: cuda.sys.Driver, c: ContextRef) needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuCtxPushCurrent_v2(d, c.raw))?
+}
+
+/// `cuCtxPopCurrent_v2` — the popped context, or `None` when the stack was empty.
+pub fn Context.pop(d: cuda.sys.Driver) -> Option<ContextRef>
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let raw: u64 = 0u64
+    cuda.error.check(cuda.sys.cuCtxPopCurrent_v2(d, mut raw))?
+    if raw == 0u64 { .None } else { .Some(ContextRef { raw }) }
+}
+
+/// `cuCtxSynchronize` — waits for all work in the current context.
+pub fn Context.synchronize(d: cuda.sys.Driver) needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuCtxSynchronize(d))?
+}
+
+/// `cuCtxGetDevice` — the device of the current context.
+pub fn Context.device(d: cuda.sys.Driver) -> cuda.device.Device
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let dev: i32 = 0i32
+    cuda.error.check(cuda.sys.cuCtxGetDevice(d, mut dev))?
+    cuda.device.Device.from_ordinal(dev)
+}
+
+/// `cuCtxGetFlags` — the current context's flags.
+pub fn Context.flags(d: cuda.sys.Driver) -> ContextFlags needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let flags: u32 = 0u32
+    cuda.error.check(cuda.sys.cuCtxGetFlags(d, mut flags))?
+    ContextFlags { bits: flags }
+}
+
+/// `cuCtxGetApiVersion`.
+pub fn Context.api_version(d: cuda.sys.Driver, c: ContextRef) -> cuda.ApiVersion
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let version: u32 = 0u32
+    cuda.error.check(cuda.sys.cuCtxGetApiVersion(d, c.raw, mut version))?
+    cuda.ApiVersion.from_number(version.to_i32())
+}
+
+/// `cuCtxSetCacheConfig` (current context).
+pub fn Context.set_cache_config(d: cuda.sys.Driver, c: CacheConfig)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuCtxSetCacheConfig(d, c.code()))?
+}
+
+/// `cuCtxGetCacheConfig` (current context).
+pub fn Context.cache_config(d: cuda.sys.Driver) -> CacheConfig
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let raw: i32 = 0i32
+    cuda.error.check(cuda.sys.cuCtxGetCacheConfig(d, mut raw))?
+    match CacheConfig.from_code(raw) {
+        .Some(c) => c,
+        .None => fail .InvalidArgument,
+    }
+}
+
+/// `cuCtxSetSharedMemConfig` (current context).
+pub fn Context.set_shared_memory_config(d: cuda.sys.Driver, c: SharedMemoryConfig)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuCtxSetSharedMemConfig(d, c.code()))?
+}
+
+/// `cuCtxGetSharedMemConfig` (current context).
+pub fn Context.shared_memory_config(d: cuda.sys.Driver) -> SharedMemoryConfig
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let raw: i32 = 0i32
+    cuda.error.check(cuda.sys.cuCtxGetSharedMemConfig(d, mut raw))?
+    match SharedMemoryConfig.from_code(raw) {
+        .Some(c) => c,
+        .None => fail .InvalidArgument,
+    }
+}
+
+/// `cuCtxSetLimit` (current context).
+pub fn Context.set_limit(d: cuda.sys.Driver, l: ResourceLimit, value: u64)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuCtxSetLimit(d, l.code(), value))?
+}
+
+/// `cuCtxGetLimit` (current context).
+pub fn Context.get_limit(d: cuda.sys.Driver, l: ResourceLimit) -> u64
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let value: u64 = 0u64
+    cuda.error.check(cuda.sys.cuCtxGetLimit(d, mut value, l.code()))?
+    value
+}
+
+/// `cuCtxGetStreamPriorityRange` (current context).
+pub fn Context.stream_priority_range(d: cuda.sys.Driver) -> StreamPriorityRange
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let least: i32 = 0i32
+    let greatest: i32 = 0i32
+    cuda.error.check(cuda.sys.cuCtxGetStreamPriorityRange(d, mut least, mut greatest))?
+    StreamPriorityRange { least, greatest }
+}
+
+/// A retained primary context (`cuDevicePrimaryCtxRetain` /
+/// `cuDevicePrimaryCtxRelease_v2`). Linear.
+pub linear struct PrimaryCtx {
+    priv raw: u64
+    priv dev: i32
+}
+
+/// Raw `CUcontext` of the retained primary context.
+pub fn PrimaryCtx.raw(p: PrimaryCtx) -> u64 { p.raw }
+
+/// `cuDevicePrimaryCtxRetain` — retains the device's primary context.
+pub fn PrimaryCtx.retain(d: cuda.sys.Driver, dev: cuda.device.Device) -> PrimaryCtx
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let raw: u64 = 0u64
+    cuda.error.check(cuda.sys.cuDevicePrimaryCtxRetain(d, mut raw, dev.ordinal()))?
+    if raw == 0u64 { fail .NullHandle { what: "CUcontext" } }
+    PrimaryCtx { raw, dev: dev.ordinal() }
+}
+
+/// `cuDevicePrimaryCtxRelease_v2`. Consumes the retained token.
+pub fn PrimaryCtx.release(d: cuda.sys.Driver, move p: PrimaryCtx)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let PrimaryCtx { raw, dev } = move p
+    let _ = raw
+    cuda.error.check(cuda.sys.cuDevicePrimaryCtxRelease_v2(d, dev))?
+}
+
+/// `cuDevicePrimaryCtxReset_v2` — destroys the primary context on the device.
+pub fn PrimaryCtx.reset(d: cuda.sys.Driver, dev: cuda.device.Device)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuDevicePrimaryCtxReset_v2(d, dev.ordinal()))?
+}
+
+/// `cuDevicePrimaryCtxSetFlags_v2`.
+pub fn PrimaryCtx.set_flags(d: cuda.sys.Driver, dev: cuda.device.Device, flags: ContextFlags)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuDevicePrimaryCtxSetFlags_v2(d, dev.ordinal(), flags.bits))?
+}
+
+/// Borrows the primary context handle as a `ContextRef`.
+pub fn PrimaryCtx.context(p: PrimaryCtx) -> ContextRef { ContextRef { raw: p.raw } }

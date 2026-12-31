@@ -1,0 +1,81 @@
+/// Events: `cuEventCreate`, `cuEventRecord`, `cuEventQuery`, `cuEventSynchronize`,
+/// `cuEventElapsedTime`, `cuEventDestroy_v2`.
+namespace cuda.event;
+
+/// `CUevent_flags` bits (cuda.h `CUevent_flags_enum`).
+@derive(Copy, Eq)
+pub struct EventFlags {
+    priv bits: u32
+}
+
+/// `CU_EVENT_DEFAULT` (0) — timing enabled.
+pub fn EventFlags.default() -> EventFlags { EventFlags { bits: cuda.sys.CU_EVENT_DEFAULT } }
+/// `CU_EVENT_BLOCKING_SYNC`.
+pub fn EventFlags.blocking_sync() -> EventFlags { EventFlags { bits: cuda.sys.CU_EVENT_BLOCKING_SYNC } }
+/// `CU_EVENT_DISABLE_TIMING` (needed for `Event.elapsed_f32` to work).
+pub fn EventFlags.disable_timing() -> EventFlags { EventFlags { bits: cuda.sys.CU_EVENT_DISABLE_TIMING } }
+/// `CU_EVENT_INTERPROCESS` (requires `disable_timing`).
+pub fn EventFlags.interprocess() -> EventFlags { EventFlags { bits: cuda.sys.CU_EVENT_INTERPROCESS } }
+/// Raw flag bits.
+pub fn EventFlags.bits(f: EventFlags) -> u32 { f.bits }
+
+/// Result of `cuEventQuery`.
+@derive(Copy, Eq)
+pub enum EventStatus { Complete, NotReady }
+
+/// Owned event (`cuEventCreate` / `cuEventDestroy_v2`). Linear.
+pub linear struct Event {
+    priv raw: u64
+}
+
+/// Raw `CUevent`.
+pub fn Event.raw(e: Event) -> u64 { e.raw }
+
+/// `cuEventCreate`.
+pub fn Event.create(d: cuda.sys.Driver, flags: EventFlags) -> Event
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let raw: u64 = 0u64
+    cuda.error.check(cuda.sys.cuEventCreate(d, mut raw, flags.bits))?
+    if raw == 0u64 { fail .NullHandle { what: "CUevent" } }
+    Event { raw }
+}
+
+/// `cuEventDestroy_v2`. Consumes the event.
+pub fn Event.close(d: cuda.sys.Driver, move e: Event)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let Event { raw } = move e
+    cuda.error.check(cuda.sys.cuEventDestroy_v2(d, raw))?
+}
+
+/// `cuEventRecord` into `stream` (`None` = legacy default stream).
+pub fn Event.record(d: cuda.sys.Driver, e: Event, stream: Option<cuda.stream.StreamRef>)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let s: u64 = match stream {
+        .Some(r) => r.raw(),
+        .None => 0u64,
+    }
+    cuda.error.check(cuda.sys.cuEventRecord(d, e.raw, s))?
+}
+
+/// `cuEventQuery` — `CUDA_ERROR_NOT_READY` maps to `EventStatus.NotReady`.
+pub fn Event.query(d: cuda.sys.Driver, e: Event) -> EventStatus
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let rc = cuda.sys.cuEventQuery(d, e.raw)
+    if rc == 0i32 { return .Complete }
+    if rc == cuda.sys.CUDA_ERROR_NOT_READY { return .NotReady }
+    fail .Cuda { code: rc.to_u32() }
+}
+
+/// `cuEventSynchronize`.
+pub fn Event.synchronize(d: cuda.sys.Driver, e: Event)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuEventSynchronize(d, e.raw))?
+}
+
+/// `cuEventElapsedTime` in milliseconds between two recorded events.
+pub fn Event.elapsed_f32(d: cuda.sys.Driver, start: Event, end: Event) -> f32
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let ms: f32 = 0.0f32
+    cuda.error.check(cuda.sys.cuEventElapsedTime(d, mut ms, start.raw, end.raw))?
+    ms
+}

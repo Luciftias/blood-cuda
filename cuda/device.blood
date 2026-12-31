@@ -1,0 +1,120 @@
+/// Device queries: `cuDeviceGetCount`, `cuDeviceGet`, `cuDeviceGetName`, `cuDeviceTotalMem_v2`,
+/// `cuDeviceGetUuid`, `cuDeviceGetAttribute`.
+namespace cuda.device;
+
+/// A CUDA device ordinal (copyable handle, no ownership).
+@derive(Copy, Eq)
+pub struct Device {
+    priv ordinal: i32
+}
+
+/// The raw `CUdevice` value (an `int` ordinal).
+pub fn Device.ordinal(dev: Device) -> i32 { dev.ordinal }
+
+/// Wraps a raw `CUdevice` ordinal (no validation: the driver reports `InvalidDevice` on use).
+pub fn Device.from_ordinal(ordinal: i32) -> Device { Device { ordinal } }
+
+/// `cuDeviceGetCount`.
+pub fn Device.count(d: cuda.sys.Driver) -> u64 needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let count: i32 = 0i32
+    cuda.error.check(cuda.sys.cuDeviceGetCount(d, mut count))?
+    if count < 0i32 { fail .InvalidArgument }
+    count.to_u64()
+}
+
+/// `cuDeviceGet` for an ordinal.
+pub fn Device.get(d: cuda.sys.Driver, ordinal: u64) -> Device needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    if ordinal > std.i32.MAX.to_u64() { fail .InvalidArgument }
+    let dev: i32 = 0i32
+    cuda.error.check(cuda.sys.cuDeviceGet(d, mut dev, ordinal.to_i32()))?
+    Device { ordinal: dev }
+}
+
+/// `cuDeviceGetName` — the device name, up to 256 bytes, validated UTF-8.
+pub fn Device.name(d: cuda.sys.Driver, dev: Device) -> str needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let buf: Vec<u8> = Vec.filled(256u64, 0u8)
+    cuda.error.check(cuda.sys.cuDeviceGetName(
+        d,
+        mut buf.items.slice_mut(0u64, 256u64),
+        256i32,
+        dev.ordinal,
+    ))?
+    let n: u64 = 0u64
+    while n < buf.len() {
+        if buf[n] == 0u8 { break }
+        n += 1
+    }
+    let text: Vec<u8> = buf.slice(0u64, n)
+    std.text.from_utf8_slice(text.view_of()) catch { _ => fail .InvalidArgument }
+}
+
+/// `cuDeviceTotalMem_v2` — total device memory in bytes.
+pub fn Device.total_memory(d: cuda.sys.Driver, dev: Device) -> u64 needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let bytes: u64 = 0u64
+    cuda.error.check(cuda.sys.cuDeviceTotalMem_v2(d, mut bytes, dev.ordinal))?
+    bytes
+}
+
+/// `cuDeviceGetUuid` — the 16-byte device UUID.
+pub fn Device.uuid(d: cuda.sys.Driver, dev: Device) -> [u8; 16] needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let buf: Vec<u8> = Vec.filled(16u64, 0u8)
+    cuda.error.check(cuda.sys.cuDeviceGetUuid(
+        d,
+        mut buf.items.slice_mut(0u64, 16u64),
+        dev.ordinal,
+    ))?
+    [
+        buf[0], buf[1], buf[2], buf[3], buf[4], buf[5], buf[6], buf[7],
+        buf[8], buf[9], buf[10], buf[11], buf[12], buf[13], buf[14], buf[15],
+    ]
+}
+
+/// `cuDeviceGetAttribute` for a `CUdevice_attribute` value (use the `CU_DEVICE_ATTRIBUTE_*`
+/// constants of this module).
+pub fn Device.attribute(d: cuda.sys.Driver, dev: Device, attrib: i32) -> i32 needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let value: i32 = 0i32
+    cuda.error.check(cuda.sys.cuDeviceGetAttribute(
+        d,
+        mut value,
+        attrib,
+        dev.ordinal,
+    ))?
+    value
+}
+
+// ---- CUdevice_attribute values (cuda.h 13.0.96, CUdevice_attribute_enum) ----
+
+pub const CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_BLOCK: i32 = 1i32
+pub const CU_DEVICE_ATTRIBUTE_MAX_BLOCK_DIM_X: i32 = 2i32
+pub const CU_DEVICE_ATTRIBUTE_MAX_BLOCK_DIM_Y: i32 = 3i32
+pub const CU_DEVICE_ATTRIBUTE_MAX_BLOCK_DIM_Z: i32 = 4i32
+pub const CU_DEVICE_ATTRIBUTE_MAX_GRID_DIM_X: i32 = 5i32
+pub const CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK: i32 = 8i32
+pub const CU_DEVICE_ATTRIBUTE_TOTAL_CONSTANT_MEMORY: i32 = 9i32
+pub const CU_DEVICE_ATTRIBUTE_WARP_SIZE: i32 = 10i32
+pub const CU_DEVICE_ATTRIBUTE_MAX_REGISTERS_PER_BLOCK: i32 = 12i32
+pub const CU_DEVICE_ATTRIBUTE_CLOCK_RATE: i32 = 13i32
+pub const CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT: i32 = 16i32
+pub const CU_DEVICE_ATTRIBUTE_COMPUTE_MODE: i32 = 20i32
+pub const CU_DEVICE_ATTRIBUTE_CONCURRENT_KERNELS: i32 = 31i32
+pub const CU_DEVICE_ATTRIBUTE_ECC_ENABLED: i32 = 32i32
+pub const CU_DEVICE_ATTRIBUTE_PCI_BUS_ID: i32 = 33i32
+pub const CU_DEVICE_ATTRIBUTE_PCI_DEVICE_ID: i32 = 34i32
+pub const CU_DEVICE_ATTRIBUTE_TCC_DRIVER: i32 = 35i32
+pub const CU_DEVICE_ATTRIBUTE_MEMORY_CLOCK_RATE: i32 = 36i32
+pub const CU_DEVICE_ATTRIBUTE_GLOBAL_MEMORY_BUS_WIDTH: i32 = 37i32
+pub const CU_DEVICE_ATTRIBUTE_L2_CACHE_SIZE: i32 = 38i32
+pub const CU_DEVICE_ATTRIBUTE_MAX_THREADS_PER_MULTIPROCESSOR: i32 = 39i32
+pub const CU_DEVICE_ATTRIBUTE_UNIFIED_ADDRESSING: i32 = 41i32
+pub const CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR: i32 = 75i32
+pub const CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR: i32 = 76i32
+pub const CU_DEVICE_ATTRIBUTE_STREAM_PRIORITIES_SUPPORTED: i32 = 78i32
+pub const CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_MULTIPROCESSOR: i32 = 81i32
+pub const CU_DEVICE_ATTRIBUTE_MAX_REGISTERS_PER_MULTIPROCESSOR: i32 = 82i32
+pub const CU_DEVICE_ATTRIBUTE_MANAGED_MEMORY: i32 = 83i32
+pub const CU_DEVICE_ATTRIBUTE_PAGEABLE_MEMORY_ACCESS: i32 = 88i32
+pub const CU_DEVICE_ATTRIBUTE_CONCURRENT_MANAGED_ACCESS: i32 = 89i32
+pub const CU_DEVICE_ATTRIBUTE_COOPERATIVE_LAUNCH: i32 = 95i32
+pub const CU_DEVICE_ATTRIBUTE_MAX_SHARED_MEMORY_PER_BLOCK_OPTIN: i32 = 97i32
+pub const CU_DEVICE_ATTRIBUTE_MAX_BLOCKS_PER_MULTIPROCESSOR: i32 = 106i32
+pub const CU_DEVICE_ATTRIBUTE_MEMORY_POOLS_SUPPORTED: i32 = 115i32

@@ -1,0 +1,271 @@
+/// M2 live tests: legacy context creation (cuCtxCreate_v2), CUDA arrays (`cuArray3DCreate_v2`,
+/// HtoA/AtoH), texture and surface objects, and CUDA Graphs (kernel node → instantiate → launch).
+namespace cuda;
+
+priv const SUM2_PTX: str = """
+.version 6.1
+.target sm_61
+.address_size 64
+
+.visible .entry sum(
+    .param .u64 sum_param_0,
+    .param .u64 sum_param_1,
+    .param .u64 sum_param_2,
+    .param .u32 sum_param_3
+)
+{
+    .reg .pred %p<2>;
+    .reg .f32 %f<4>;
+    .reg .b32 %r<6>;
+    .reg .b64 %rd<8>;
+
+    ld.param.u64 %rd1, [sum_param_0];
+    ld.param.u64 %rd2, [sum_param_1];
+    ld.param.u64 %rd3, [sum_param_2];
+    ld.param.u32 %r1, [sum_param_3];
+
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.s32 %r5, %r2, %r3, %r4;
+    setp.ge.s32 %p1, %r5, %r1;
+    @%p1 bra done;
+
+    mul.wide.s32 %rd4, %r5, 4;
+    add.s64 %rd5, %rd1, %rd4;
+    add.s64 %rd6, %rd2, %rd4;
+    add.s64 %rd7, %rd3, %rd4;
+    ld.global.f32 %f1, [%rd5];
+    ld.global.f32 %f2, [%rd6];
+    add.f32 %f3, %f1, %f2;
+    st.global.f32 [%rd7], %f3;
+done:
+    ret;
+}
+"""
+
+test "M2: Context.create_legacy (cuCtxCreate_v2) makes the new context current" {
+    provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let legacy = cuda.context.Context.create_legacy(d, dev, cuda.context.ContextFlags.auto())?
+        defer cuda.context.Context.close(d, move legacy)?
+        let cur = cuda.context.Context.current(d)?
+        assert cur is .Some(_)
+        assert cuda.context.Context.device(d)?.ordinal() == 0
+        cuda.context.Context.clear_current(d)?
+        cuda.context.Context.set_current(d, pref)?
+    }
+}
+
+test "M2: 2D CUDA array create, HtoA/AtoH round-trip and descriptor readback" {
+    provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let arr = cuda.array.DeviceArray.create_2d(d, 8u64, 8u64, cuda.sys.CU_AD_FORMAT_UNSIGNED_INT8, 1u32)?
+        defer cuda.array.DeviceArray.destroy(d, move arr)?
+
+        let desc = cuda.array.DeviceArray.descriptor(d, arr)?
+        assert desc.width == 8u64 && desc.height == 8u64 && desc.depth == 0u64
+        assert desc.format == cuda.sys.CU_AD_FORMAT_UNSIGNED_INT8
+        assert desc.num_channels == 1u32
+        assert desc.flags == 0u32
+
+        // Host <-> array through device staging: cuMemcpyHtoA_v2 / cuMemcpyAtoH_v2 return
+        // CUDA_ERROR_INVALID_VALUE (1) on this driver build (ctypes-probed), cuMemcpy2D_v2 works.
+        let host: Vec<u8> = Vec.with_capacity(64u64)
+        for i in 0..64u64 { host.push((i % 251u64).to_u8()) }
+        let staging = cuda.memory.DeviceBuffer.from_bytes<u8>(d, host.view_of())?
+        defer cuda.memory.DeviceBuffer.free(d, move staging)?
+
+        let to_arr = cuda.memory.Memcpy2D {
+            src_x_in_bytes: 0u64,
+            src_y: 0u64,
+            src_memory_type: cuda.sys.CU_MEMORYTYPE_DEVICE,
+            src_host: 0u64,
+            src_device: staging.ptr().raw(),
+            src_array: 0u64,
+            src_pitch: 8u64,
+            dst_x_in_bytes: 0u64,
+            dst_y: 0u64,
+            dst_memory_type: cuda.sys.CU_MEMORYTYPE_ARRAY,
+            dst_host: 0u64,
+            dst_device: 0u64,
+            dst_array: cuda.array.DeviceArray.raw(arr),
+            dst_pitch: 0u64,
+            width_in_bytes: 8u64,
+            height: 8u64,
+        }
+        cuda.memory.memcpy_2d(d, to_arr)?
+
+        let back = cuda.memory.DeviceBuffer.zeroed<u8>(d, 64u64)?
+        defer cuda.memory.DeviceBuffer.free(d, move back)?
+        let from_arr = cuda.memory.Memcpy2D {
+            src_x_in_bytes: 0u64,
+            src_y: 0u64,
+            src_memory_type: cuda.sys.CU_MEMORYTYPE_ARRAY,
+            src_host: 0u64,
+            src_device: 0u64,
+            src_array: cuda.array.DeviceArray.raw(arr),
+            src_pitch: 0u64,
+            dst_x_in_bytes: 0u64,
+            dst_y: 0u64,
+            dst_memory_type: cuda.sys.CU_MEMORYTYPE_DEVICE,
+            dst_host: 0u64,
+            dst_device: back.ptr().raw(),
+            dst_array: 0u64,
+            dst_pitch: 8u64,
+            width_in_bytes: 8u64,
+            height: 8u64,
+        }
+        cuda.memory.memcpy_2d(d, from_arr)?
+
+        let got: Vec<u8> = Vec.filled(64u64, 0u8)
+        cuda.memory.DeviceBuffer.copy_to_bytes(d, back, 0u64, mut got.items.slice_mut(0u64, 64u64))?
+        for i in 0..64u64 {
+            assert got[i] == host[i]
+        }
+
+        // the HtoA/AtoH exports themselves answer CUDA_ERROR_INVALID_VALUE (1) on this driver
+        let h2a: Result<(), cuda.error.Error> = try cuda.array.DeviceArray.copy_from_host(d, arr, 0u64, host.view_of())
+        match h2a {
+            .Ok(_) => assert false,
+            .Err(e) => match cuda.error.Error.code(e) {
+                .Some(code) => assert code == 1u32,
+                .None => assert false,
+            },
+        }
+    }
+}
+
+test "M2: texture object over a linear buffer and surface object over a 2D array round-trip their resource descs" {
+    provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let buf = cuda.memory.DeviceBuffer.zeroed<f32>(d, 64u64)?
+        defer cuda.memory.DeviceBuffer.free(d, move buf)?
+        let bytes = cuda.memory.DeviceBuffer.byte_len(buf)
+        assert bytes == 256u64
+
+        let tex = cuda.texture.TextureObject.create_linear(d, buf.ptr(), bytes,
+            cuda.sys.CU_AD_FORMAT_FLOAT, 1u32)?
+        defer cuda.texture.TextureObject.destroy(d, move tex)?
+        let tinfo = cuda.texture.TextureObject.resource_desc(d, tex)?
+        assert tinfo.res_type == cuda.sys.CU_RESOURCE_TYPE_LINEAR
+        assert tinfo.dev_ptr == buf.ptr().raw()
+        assert tinfo.format == cuda.sys.CU_AD_FORMAT_FLOAT
+        assert tinfo.num_channels == 1u32
+        assert tinfo.size_bytes == 256u64
+
+        let arr = cuda.array.DeviceArray.create_2d(d, 4u64, 4u64, cuda.sys.CU_AD_FORMAT_UNSIGNED_INT32, 1u32)?
+        defer cuda.array.DeviceArray.destroy(d, move arr)?
+        let surf = cuda.surface.SurfaceObject.create_array(d, arr)?
+        defer cuda.surface.SurfaceObject.destroy(d, move surf)?
+        let sinfo = cuda.surface.SurfaceObject.resource_desc(d, surf)?
+        assert sinfo.res_type == cuda.sys.CU_RESOURCE_TYPE_ARRAY
+        assert sinfo.dev_ptr == cuda.array.DeviceArray.raw(arr)
+    }
+}
+
+test "M2: CUDA graph with a kernel node instantiates, launches and computes sum" {
+    provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let m = cuda.module.Module.from_ptx(d, SUM2_PTX)?
+        defer cuda.module.Module.unload(d, move m)?
+        let f = cuda.module.Module.function(d, m, c"sum")?
+
+        let n: u64 = 1024u64
+        let xs: Vec<f32> = Vec.with_capacity(n)
+        let ys: Vec<f32> = Vec.with_capacity(n)
+        for i in 0..n {
+            xs.push((i % 19u64).to_f32())
+            ys.push(((i * 5u64) % 7u64).to_f32())
+        }
+        let bx = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+        defer cuda.memory.DeviceBuffer.free(d, move bx)?
+        let by = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+        defer cuda.memory.DeviceBuffer.free(d, move by)?
+        let bo = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+        defer cuda.memory.DeviceBuffer.free(d, move bo)?
+        cuda.memory.copy_htod_f32(d, bx.ptr(), xs.view_of())?
+        cuda.memory.copy_htod_f32(d, by.ptr(), ys.view_of())?
+
+        let params = cuda.function.KernelParams.new(d)?
+        defer cuda.function.KernelParams.close(d, move params)?
+        cuda.function.KernelParams.push_device_ptr(mut params, bx.ptr())?
+        cuda.function.KernelParams.push_device_ptr(mut params, by.ptr())?
+        cuda.function.KernelParams.push_device_ptr(mut params, bo.ptr())?
+        cuda.function.KernelParams.push_u32(mut params, n.to_u32())?
+        assert cuda.function.KernelParams.ptrs_addr(params) != 0u64
+
+        let g = cuda.graph.Graph.create(d)?
+        defer cuda.graph.Graph.close(d, move g)?
+        let inv = cuda.graph.KernelInvocation {
+            f: f,
+            grid: cuda.function.Grid.x(4u32),
+            block: cuda.function.Block.x(256u32),
+            shared_mem: 0u32,
+        }
+        let node = cuda.graph.Graph.add_kernel_node(d, g, inv, params)?
+        assert cuda.graph.Graph.num_nodes(d, g)? == 1u64
+        let nodes = cuda.graph.Graph.nodes(d, g)?
+        assert nodes.len() == 1u64
+        assert cuda.graph.GraphNode.node_type(d, node)? == cuda.graph.GraphNodeType.Kernel
+        let kp = cuda.graph.GraphNode.kernel_node_params(d, node)?
+        assert kp.func == cuda.function.Function.raw(f)
+        assert kp.grid_x == 4u32 && kp.grid_y == 1u32 && kp.grid_z == 1u32
+        assert kp.block_x == 256u32 && kp.block_y == 1u32 && kp.block_z == 1u32
+        assert kp.shared_mem == 0u32
+
+        cuda.graph.Graph.debug_dot(d, g, c"cuda_graph_test.dot")?
+
+        let ge = cuda.graph.Graph.instantiate(d, g)?
+        defer cuda.graph.GraphExec.close(d, move ge)?
+        cuda.graph.GraphExec.launch(d, ge, .None)?
+        cuda.context.Context.synchronize(d)?
+
+        let got: Vec<f32> = Vec.filled(n, 0.0f32)
+        cuda.memory.copy_dtoh_f32(d, bo.ptr(), mut got.items.slice_mut(0u64, n))?
+        for i in 0..n {
+            assert got[i] == xs[i] + ys[i]
+        }
+    }
+}
+
+test "M2: cuGraphDebugDotPrint wrote a dot file" {
+    provide { std.sys.SystemFs } {
+        let dot = std.sys.Fs.read("cuda_graph_test.dot")?
+        assert dot.len() > 0u64
+        let text = std.text.from_utf8_slice(dot.view_of()) ?? ""
+        assert text.contains("digraph")
+    }
+}

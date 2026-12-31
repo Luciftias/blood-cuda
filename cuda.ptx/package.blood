@@ -1,0 +1,6 @@
+/// `cuda.ptx`: a pure-Blood PTX lexer and keyword tables, ported from rust-cuda's `ptx` crate
+/// (`crates/ptx/src/{lexer.rs, types.rs}`). No FFI, no DLLs: `caps: []`, `deps: []`.
+Package {
+    name: "cuda.ptx"
+    caps: []
+}

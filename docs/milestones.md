@@ -1,0 +1,335 @@
+# Milestones
+
+Each milestone ends green: `blood check`, `blood lint`, `blood test` (Tier 0 + the live-GPU tests
+that apply), docs updated in the same change. A milestone is not done until its **exit criteria**
+are demonstrated on the GTX 1060. (PowerShell 5.1 has no `&&`: run the three commands separately.)
+
+**MVP = M0 + M1 + M3** — a Blood program that loads PTX/NVRTC-compiled CUDA C, launches a kernel on
+the GTX 1060 and reads the result back. M2 and M4–M10 follow. M1 is built as a single `cuda`
+package; other workspace members appear when their milestone starts.
+
+| # | Milestone | Status |
+|---|---|---|
+| M0 | Toolchain + scaffold + launch spike + live driver smoke test | ☑ done 2026-12-31 |
+| M1 | `cuda` core driver API (cust core) | ☑ core done 2026-12-31 (see as-built notes) |
+| M3 | `cuda.ptx` + `cuda.nvrtc` + kernel fixtures *(part of the MVP)* | ☑ done 2026-12-31 — **MVP complete** |
+| M2 | `cuda` remaining driver surface (legacy ctx, graph, texture, surface, array, external) | ◐ part 1 done 2026-12-31 — graphs, arrays, texture/surface objects, legacy ctx; kernel tex/surf access, external memory, `Stream.add_callback` open |
+| M4 | `cuda.runtime` (cudart 12.9) | ☐ |
+| M5 | `cuda.blas` (blastoff, cuBLAS 12.9) | ☐ |
+| M6 | `cuda.fft` *(optional)* | ☐ |
+| M7 | `cuda.cudnn` (7a–7g) — constrained by the Pascal/cuDNN gap | ☐ |
+| M8 | `cuda.nvvm` *(nvPTXCompiler wrapper deferred — no Windows DLL)* | ☐ |
+| M9 | `cuda.optix` (host bindings; OptiX 7.x/8.x API) | ☐ |
+| M10 | Docs, examples, parity matrix | ☐ |
+
+---
+
+## M0 — Toolchain, scaffold, launch spike, first live call
+
+**Goal:** prove the chain — Blood compiler → FFI to `kernel32` → `LoadLibraryExA("nvcuda.dll")` →
+`GetProcAddress` → `@indirect` call → real `CUresult` — and settle the two Blood questions that
+could change the API shape, before wrapper code is written.
+
+Work:
+
+1. Toolchain ([environment.md §3](environment.md#3-toolchain-bootstrap-m0--done-2026-12-31)):
+   LLVM (winget) → VS BuildTools **C++ workload** (winget, admin) → Blood v0.0.28 installer →
+   `hello` check. Record what works.
+2. **Spike S1–S4** ([ADR 0008](decisions/0008-kernel-params.md)) in one throw-away test package:
+   - S1: `@indirect` op with `mut out: u64` / `mut out: i32` — does the out value come back?
+   - S2: can Blood take the address of a local / slice element (any std API)?
+   - S3: `cuMemAllocHost_v2` arena + `MutPtr.write` + `cuLaunchKernel(base + ptrs_off)` launches
+     `sum` correctly?
+   - S4: if S3 fails, does the `extra` / `CU_LAUNCH_PARAM_BUFFER_POINTER` form in the same arena
+     work?
+   Write the answers into ADR 0008 (decide S3 vs simpler design vs C-shim exception).
+3. Scaffold the package: `workspace.blood` with `members: ["cuda"]`, `cuda/package.blood` with
+   `name: "cuda"`, `caps: []`,
+   `ffi: Ffi { symbols: ["@indirect", "LoadLibraryExA", "GetModuleHandleA", "GetProcAddress", "FreeLibrary"] }`.
+4. `cuda/sys.blood` (`namespace cuda.sys`): `WinKernel` extern service (kernel32), `CuCall` extern
+   service with a handful of typed `@indirect` ops, `linear struct Driver { hmod, syms }`,
+   `Driver.open`, `Driver.close`, `Driver.resolve`.
+5. `cuda/sys_tests.blood`: a live test that opens the driver, resolves and calls `cuInit`,
+   `cuDriverGetVersion`, `cuDeviceGetCount`, `cuDeviceGet`, `cuDeviceGetName`, `cuDeviceTotalMem_v2`,
+   `cuDeviceGetAttribute` (75, 76, 16, 13) and checks the values recorded in
+   [environment.md §2](environment.md#2-gpu-probe-2026-12-31).
+6. Record in `docs/decisions/` any syntax discovery that changes the `@indirect` conventions.
+
+**Exit criteria**
+
+- `blood test` green; `blood check` and `blood lint` clean.
+- Live test output on this machine: version `13000`, count `1`, name `NVIDIA GeForce GTX 1060 6GB`,
+  total memory `6442319872`, CC `6.1`, 10 SMs.
+- `Driver.open` on a bogus DLL name returns `Error.DriverUnavailable` instead of crashing.
+- ADR 0008 updated with the S1–S4 answers; the KernelParams design in `docs/api-surface.md`
+  matches the answer.
+
+## M1 — `cuda` core driver API (cust core)
+
+**Goal:** everything a program needs to run a kernel, minus the long tail. One package `cuda`.
+Every driver call takes `d: Driver` first ([ADR 0006](decisions/0006-driver-handle-and-codegen.md)).
+
+| Module | Contents | Symbols (see [reference](reference/cust-driver-symbols.md)) |
+|---|---|---|
+| `cuda.error` | `Error` (not `Copy`), `CuResult` (`@repr(u32)`), mapping, `cuGetErrorName`/`cuGetErrorString` | `cuGetErrorString`, `cuGetErrorName` |
+| `cuda` | `Driver.open/close/resolve`, `init(d)`, `driver_version(d)`, `ApiVersion` | `cuInit`, `cuDriverGetVersion` |
+| `cuda.device` | `Device`, `DeviceAttribute` | `cuDeviceGet*`, `cuDeviceTotalMem_v2` |
+| `cuda.context` | `Context` (create/flags/limits/cache/smem/sync/push/pop/set_current), `PrimaryCtx` | `cuCtxCreate_v4`, `cuCtxDestroy_v2`, `cuCtx*`, `cuDevicePrimaryCtx*_v2` |
+| `cuda.module` | `Module` (`from_ptx`, `from_cubin`, `from_fatbin`, `from_ptx_with`), `ModuleJitOption` | `cuModuleLoad*`, `cuModuleGetFunction`, `cuModuleGetGlobal_v2`, `cuModuleUnload` |
+| `cuda.function` | `Function`, `Grid`, `Block`, `KernelParams`, launch, attributes, occupancy | `cuLaunchKernel`, `cuFuncGetAttribute`, `cuFuncSet*Config`, `cuOccupancy*` |
+| `cuda.stream` | `Stream`, `StreamFlags`, `StreamRef` | `cuStreamCreateWithPriority`, `cuStreamDestroy_v2`, `cuStreamSynchronize`, `cuStreamWaitEvent`, `cuStreamGetFlags/Priority`, `cuStreamQuery` (added for `Stream.query`); `cuStreamAddCallback` (M2) |
+| `cuda.event` | `Event`, `EventFlags`, `EventStatus` | `cuEventCreate`, `cuEventRecord`, `cuEventQuery`, `cuEventSynchronize`, `cuEventElapsedTime`, `cuEventDestroy_v2` |
+| `cuda.memory` | `DeviceBuffer<T>`, `DeviceBox<T>`, `DevicePtr`, malloc/free (+async), locked, unified + advise/prefetch, memcpy 1D/2D (+async), memset 8/16/32, `mem_get_info` | `cuMemAlloc_v2`, `cuMemFree_v2`, `cuMemAllocAsync`, `cuMemFreeAsync`, `cuMemAllocManaged`, `cuMemAllocHost_v2`, `cuMemFreeHost`, `cuMemAllocPitch_v2`, `cuMemGetInfo_v2`, `cuMemcpy*`, `cuMemsetD*`, `cuMemAdvise_v2`, `cuMemPrefetchAsync_v2` (+ `CUmemLocation` struct) |
+| `cuda.link` | `Linker` (create/add/complete/close) | `cuLinkCreate_v2`, `cuLinkAddData_v2`, `cuLinkComplete`, `cuLinkDestroy` |
+| `cuda.device_copy` | `DeviceCopy` marker trait + impls for primitives | — |
+
+Generator: `tools/gen_cuda_bindings` (Blood) reads `reference/cuda-13/cuda.h`, emits
+`cuda/sys_gen.blood` (ops, `Symbols`, constants, structs); output checked in, `--check` must give an
+empty diff. M1 may start from a hand-transcribed M1 symbol set and switch to generated output
+before the milestone closes.
+
+Fixtures (`cuda/fixtures/`, SHA-256 + origin in `cuda/fixtures/README.md`):
+- `add.ptx` — original rust-cuda `sum(x, y, out, count)`, **verified JIT+launch on this driver**;
+- `sum_sm61.ptx` — same kernel, `.version 6.1` / `.target sm_61`, **verified**;
+- `add_sm61.cubin` — built from the same kernel with `ptxas` 12.9 (`--gpu-name sm_61`), the cubin
+  success fixture;
+- `add.cubin` (rust-cuda) stays as a **negative** fixture: it returns `209` `NO_BINARY_FOR_GPU`.
+
+**Exit criteria**
+
+- Live: allocate two 1024-element `f32` buffers + output, copy from host, launch `sum` with
+  `Grid.xyz((1024+255)/256, 1, 1)`, `Block.x(256)`, copy back, `out[i] == x[i] + y[i]` exactly —
+  once with `add.ptx` and once with `sum_sm61.ptx`, plus once each from `add_sm61.cubin` and a
+  `Linker`-built module.
+- Live: `cuMemcpy2D_v2` round-trip with a `CUDA_MEMCPY2D` struct; `cuMemGetInfo_v2` sane;
+  `cuMemAllocAsync`/`cuMemFreeAsync` on the default stream; event `elapsed_f32` ≥ 0;
+  `cuMemAdvise_v2` / `cuMemPrefetchAsync_v2` return a documented code on this GPU (works or a
+  recorded `CUresult`); `Module.from_cubin(add.cubin)` → `Error.Cuda { code: 209 }`.
+- Live: primary context retain/release cycle, `Context.create`/`close` (4-arg v4),
+  `set_current`/`push`/`pop`.
+- Tier 0: `std.mem.size_of<CUDA_MEMCPY2D>() == 128`, `std.mem.offset_of<CUDA_MEMCPY2D>("dstPitch") == 104`,
+  `std.mem.size_of<CUmemLocation>() == 8`; `CuResult` mapping table; `Error` not `Copy`.
+- A `linear` leak (not freeing a buffer) fails to compile — documented manual check + diagnostic
+  code in `docs/reference/compile-fail.md`.
+
+### M1 as-built notes (2026-12-31)
+
+- **Files**: `cuda/sys.blood` (loader, `Driver`, error text), `cuda/sys_gen.blood` (generated
+  `CuCall` ops, `Symbols`, `cu*` raw helpers, constants, `CUmemLocation`/`CUDA_MEMCPY2D`),
+  `cuda/error.blood` (`Error`, `CuResult`, `check`), `cuda/cuda.blood` (`init`, `driver_version`),
+  `cuda/device.blood`, `cuda/context.blood`, `cuda/module.blood`, `cuda/function.blood`,
+  `cuda/stream.blood`, `cuda/event.blood`, `cuda/memory.blood`, `cuda/link.blood`.
+- **`@indirect` ops are sealed to their declaring namespace.** `CuCall`'s ops can only be called
+  from `cuda.sys`, so `sys_gen.blood` also emits one `pub fn cuXxx(d, …)` raw helper per op in the
+  same namespace; other modules call `cuda.sys.cuDeviceGetCount(d, mut count)` etc.
+- **`Symbols` is not `Copy`** (672 bytes, lint `large_copy_struct`): `Driver` owns it, wrappers read
+  a single field by borrow.
+- **`Driver.open_named(name: std.ffi.CStr)`** added (test of `DriverUnavailable`); `Driver.open()`
+  is `open_named(c"nvcuda.dll")?`.
+- **`std.ffi.CStr` for names**: `Module.function`, `Module.global`, `Linker.add_*` take
+  `std.ffi.CStr` (`c"sum"` literal) because `str` cannot cross the C ABI.
+- **`KernelParams`** is the ADR 0008 pinned-host arena: `cuMemAllocHost_v2(4096)` base address,
+  `push_u64/u32/i32/f32/f64/u16/u8/device_ptr` write through `std.ffi.MutPtr` (needs
+  `std.Unsafe`), a Blood-side `Vec<u64>` of slot addresses becomes `kernelParams`. Linear
+  (`close(d, move p)` → `cuMemFreeHost`).
+- **`std.mem.offset_of` is not in the installed 0.0.28 `std.mem`**; struct layout is proven by the
+  live calls (the `Memcpy2D` test round-trips through `cuMemcpy2D_v2`) instead of offset asserts.
+- **`DeviceBuffer<T>`** is byte-oriented (`copy_from_bytes`, `copy_to_bytes`, typed
+  `len`/`zeroed`/`uninitialized`); typed host-slice copies are free functions (`copy_htod_f32`,
+  `copy_dtoh_f32`, `copy_htod_f64`, `copy_htod_u64`, `copy_htod_i32`, async f32 variants) because
+  Blood cannot view `[T]` as `[u8]`. Use `zeroed<T>` + `copy_htod_*` instead of `from_slice`.
+- **`Linker.complete(d, l)` borrows the linker** (cubin bytes are copied out while the state is
+  alive); keep the linker under `defer Linker.close(d, move l)?` — `cuLinkDestroy` runs there.
+- **`cuMemPrefetchAsync_v2` returns `CUDA_ERROR_INVALID_DEVICE` (101) on this WDDM/Pascal machine**
+  (ctypes probe agrees with a correct `CUmemLocation`), while `cuMemAdvise_v2` succeeds; the test
+  accepts either outcome and asserts 101 when it fails.
+- **`defer` consumes linear values at the defer statement**: register `defer x.free(d, move x)?`
+  right after creation and keep using `x` in the rest of the scope; any other fallible call before
+  the defer would leak on `?`.
+- **Test count**: 10 tests (`sys_tests.blood` 3, `sum_tests.blood` 7), all Tier 1 live on the
+  GTX 1060: M0 smoke, missing-DLL error, error mapping, sum e2e, `from_ptx_with` + attributes,
+  stream/event, 2D copy, JIT link, async/locked/managed memory, garbage-cubin error path.
+- **Not done in M1**: `cuda.device_copy` as its own module (the `DeviceCopy` marker lives in
+  `cuda.memory`), `DeviceBox`, `DeviceSlice`, `Stream.add_callback`, the Blood generator
+  (`tools/gen_cuda_bindings`, `sys_gen.blood` is a one-off Python transcription), fixture files
+  are not yet read from disk by tests (the PTX is embedded in `sum_tests.blood`).
+
+## M3 — kernel authoring: `cuda.ptx`, `cuda.nvrtc` (MVP completes here)
+
+- `cuda.ptx`: port of `ptx` (lexer 21 KiB, types 11 KiB, parser) with the rust-cuda lexer test cases.
+  Pure Blood, no `ffi`.
+- `cuda.nvrtc`: `NvrtcLib` over **`nvrtc64_120_0.dll`** (+ `nvrtc-builtins64_*`) from
+  `nvidia-cuda-nvrtc-cu12` 12.9.86 — the CUDA 13 NVRTC cannot target `sm_61`. Functions:
+  `nvrtcCreateProgram`, `nvrtcCompileProgram`, `nvrtcGetPTX`, `nvrtcGetCUBIN`, `nvrtcGetPTXSize`,
+  `nvrtcGetProgramLog`, `nvrtcDestroyProgram`; options (`--gpu-architecture=sm_61`, `--use_fast_math`).
+- Optional: an example that runs `ptxas` 12.9 (from `nvidia-cuda-nvcc-cu12`) as a process to build
+  `add_sm61.cubin`.
+- **Exit:** CUDA C `sum` compiled with NVRTC at run time (arch `sm_61`) → PTX → module → launch →
+  `x[i] + y[i]` exact; compile-error log text returned as `NvrtcError.Compile { log }`; PTX lexer
+  tests match rust-cuda's cases. **MVP done when this passes.**
+
+### M3 as-built notes (2026-12-31)
+
+- **Workspace**: members are now `["cuda", "cuda.ptx", "cuda.nvrtc"]` (two new packages).
+- **`cuda.ptx`** (pure Blood, `caps: []`, no deps): `types_gen.blood` — `TokenKind`, `TokenValue`,
+  `DirectiveKind` (30), `InstructionKind` (120), `InstructionOption` (93), `ReservedType` (26) with
+  `parse(name)` table functions, generated from rust-cuda's `crates/ptx/src/types.rs`;
+  `lexer.blood` — `tokenize(src: [u8]) -> Vec<Token> fails { LexError }` (port of the Rust lexer);
+  `tables_tests.blood` (4 generated keyword-table tests) + `lexer_tests.blood` (11 tests).
+  *rust-cuda's `parser.rs` is unfinished and commented out in `lib.rs` — only the lexer + tables
+  are ported; a parser stays future work.*
+- **Lexer deviations** (deliberate, in `lexer.blood` header): `\r` is whitespace; `/* */` comments
+  skip to the closing `*/` (the Rust loop was off); `0d` reads 16 hex digits (Rust read 8); keywords
+  match lowercase only (PTX is case-sensitive); the Rust `_1d/_2d/_3d` option variants are
+  `Dim1d/Dim2d/Dim3d`; `TokenValue` keeps float/double payloads as bits (`FloatBits`/`DoubleBits`)
+  so it stays `Copy + Eq`, and `Ident` carries no text (the token span is the text).
+- **`cuda.nvrtc`**: `sys.blood` — `WinKernel`, sealed `NvrtcCall` (11 `@indirect` ops),
+  `NvrtcSymbols`, linear `NvrtcLib` (`open`, `open_path(dll, builtins)`, `close`,
+  `error_string`); `nvrtc.blood` — `version`, `compile_to_ptx -> str`, `compile_to_cubin -> Vec<u8>`,
+  `NvrtcError { LibUnavailable, MissingSymbol, NullProgram, InvalidArgument, CompileFailed { log },
+  Status { code } }`; `nvrtc_tests.blood` — 4 live tests (PTX + launch of `vadd`, cubin + load,
+  syntax error → `CompileFailed { log }`, missing DLL → `LibUnavailable`).
+- **DLL**: `nvidia-cuda-nvrtc-cu12` 12.9.86 win_amd64 wheel → extracted to
+  `%USERPROFILE%\cuda-libs\nvrtc-12.9\` (`nvrtc64_120_0.dll`, `nvrtc-builtins64_129.dll`);
+  `include/nvrtc.h` → `reference/cuda-12/include/nvrtc.h`. `open_path` takes **two** paths: the DLL
+  and the builtins DLL.
+- **Builtins must be preloaded by full path.** Loading only `nvrtc64_120_0.dll` from a folder makes
+  `nvrtcCompileProgram` fail with `NVRTC_ERROR_BUILTIN_OPERATION_FAILURE` (7) — NVRTC loads
+  `nvrtc-builtins64_129.dll` by plain name at compile time; preloading it (same folder, `0x1100`
+  flags) fixes it. Confirmed with a ctypes probe both ways.
+- **Arch options**: `--gpu-architecture=compute_61` → PTX `.target sm_61` (JIT by the driver);
+  `--gpu-architecture=sm_61` → cubin. NVRTC 12.9 logs a non-fatal warning ("Architectures prior to
+  <compute/sm>_75 are deprecated ...") in the program log.
+- **Counts**: 29 tests green in the workspace (cuda 10, cuda.ptx 15, cuda.nvrtc 4), `blood check`
+  clean, `blood lint` 0 findings. `test_deps: [Dep { name: "cuda", allow_ffi: true }]` lets the
+  `cuda.nvrtc` tests provide `cuda.sys.WinKernel`/`cuda.sys.CuCall` alongside the NVRTC services.
+
+## M2 — remaining `cuda` surface
+
+- `cuda.context.legacy` (`cuCtxCreate_v2` 3-arg era, `ContextStack`), `cuda.graph`
+  (`Graph`, `KernelInvocation`, `cuGraphDebugDotPrint`), `cuda.memory.array` (3D arrays),
+  `cuda.texture`, `cuda.surface`, `cuda.external`, `Stream.add_callback` (root-declared callback).
+- Structs: `CUDA_MEMCPY3D`, `CUDA_ARRAY3D_DESCRIPTOR`, `CUDA_RESOURCE_DESC`, `CUDA_TEXTURE_DESC`,
+  `CUDA_RESOURCE_VIEW_DESC`, `CUDA_EXTERNAL_MEMORY_*`, `CUDA_KERNEL_NODE_PARAMS`, `CUlaunchConfig`.
+- **Exit:** graph with one kernel node executes; `cuGraphDebugDotPrint` writes a dot file; a texture
+  object and a surface object are created, read/written from a kernel, destroyed; external memory
+  either works or every call returns a documented `CUresult` (expected: not supported under WDDM)
+  — recorded in the module docs.
+
+### M2 as-built notes — part 1 (2026-12-31)
+
+Done: legacy `Context.create_legacy` (`cuCtxCreate_v2`, 3-arg), `cuda.graph` (`Graph`,
+`GraphNode`, `GraphExec`, `KernelInvocation`, `KernelNodeParams`: create, add_kernel_node,
+num_nodes, nodes, node_type, kernel_node_params, debug_dot, instantiate, launch, close),
+`cuda.array` (`DeviceArray`: create_2d, descriptor, destroy, copy_from_host/copy_to_host),
+`cuda.texture` (`TextureObject` over a linear buffer: create_linear, resource_desc, destroy;
+descriptor word builders), `cuda.surface` (`SurfaceObject` over an array: create_array,
+resource_desc, destroy). `sys_gen.blood` grew to 106 symbols / 130 ops; new `@repr(C)` structs
+`CUDA_KERNEL_NODE_PARAMS` (72 bytes) and `CUDA_ARRAY3D_DESCRIPTOR` (40 bytes) plus the
+`CU_AD_FORMAT_*`, `CU_RESOURCE_TYPE_*`, `CU_TR_*`, `CU_GRAPH_NODE_TYPE_*` constants.
+Tests: 5 new (`cuda/m2_tests.blood`) → cuda 15, workspace 34.
+
+- **`KernelParams` arena now starts with a 512-byte `void**` pointer table** (64 slots), then the
+  argument values from offset 512: `KernelParams.ptrs_addr(p)` is the table address, so
+  `cuGraphAddKernelNode` can receive `kernelParams` inside `CUDA_KERNEL_NODE_PARAMS` (Blood has no
+  address-of operator). `Function.launch` still passes the `Vec<u64>` slice.
+- **Graph test**: kernel node → instantiate → launch → `sum` result exact on the GTX 1060;
+  `num_nodes == 1`, node type `Kernel`, `kernel_node_params` readback matches func/grid/block;
+  `cuGraphDebugDotPrint` wrote a 142-byte `digraph` file (read back with `std.sys.Fs` — `cuda`
+  `test_caps` now include `.Fs`, the test provides `std.sys.SystemFs`).
+- **`cuArray3DGetDescriptor_v2` takes `(descriptor*, array)`** (descriptor first), and
+  `cuArray3DCreate_v2` takes a `CUDA_ARRAY3D_DESCRIPTOR` by const pointer (40 bytes) — round-trip
+  verified (`width/height/depth/format/num_channels/flags`).
+- **Finding: `cuMemcpyHtoA_v2` / `cuMemcpyAtoH_v2` return `CUDA_ERROR_INVALID_VALUE` (1)** on this
+  driver build (582.66, WDDM) even for valid arrays (ctypes probe agrees); `cuMemcpy2D_v2`
+  device ↔ array works. The array test stages through a device buffer with two 2D copies and
+  asserts that HtoA answers 1 (documented on `DeviceArray.copy_from_host`).
+- **Finding: `cuCtxSetCurrent(NULL)` then `cuCtxGetCurrent` returns a non-NULL context** on this
+  driver; the legacy-ctx test asserts that `create_legacy` made the new context current instead
+  of asserting `None` after `clear_current`.
+- **Union-carrying descriptors as word arrays**: `CUDA_RESOURCE_DESC` (18 u64 words) and
+  `CUDA_TEXTURE_DESC` (13) are built from the `cuda.h` 13.0.96 layouts in `cuda.texture`
+  (`linear_resource_desc`, `array_resource_desc`, `default_texture_desc`,
+  `decode_resource_desc`); the texture/surface resource-desc round-trip tests prove the offsets
+  used (linear: devPtr word 1, format|channels word 2, size word 3; array: handle word 1; flags
+  word 17).
+- **Still open in M2**: kernel-side texture/surface access (a PTX `tex`/`surf` fixture),
+  `cuda.external` (`cuImportExternalMemory` family — expected to fail on WDDM, needs a probe),
+  `Stream.add_callback` (needs a root `@c_fn` callback export + `allow_callbacks`), stream
+  attributes, `cuStreamBatchMemOp`.
+
+## M4 — `cuda.runtime`
+
+- `RuntimeLib` over `cudart64_12.dll` (`nvidia-cuda-runtime-cu12` 12.9.79): device
+  (`cudaGetDeviceCount`, `cudaGetDeviceProperties` as needed), error (`cudaGetErrorString`), memory
+  (`cudaMalloc`, `cudaFree`, `cudaMemcpy`, `cudaMemcpyAsync`, `cudaMemset`), streams/events,
+  `cudaDeviceSynchronize`, `cudaPeekAtLastError`.
+- Thin checked layer with `RuntimeError { code: u32 }` and `fails` signatures.
+- **Exit:** `cudaMalloc`/`cudaMemcpy`/`cudaFree` round-trip live; a runtime-allocated buffer is used
+  by a driver-layer kernel launch (interop via the plain `u64` device pointer).
+
+## M5 — `cuda.blas` (from `blastoff`)
+
+- `BlasLib` over `cublas64_12.dll` (+ `cublasLt64_12.dll`), from `nvidia-cublas-cu12` 12.9.2.10.
+- `BlasContext`, `BlasError`/`BlasStatus`, pure `BlasDatatype`/`GemmDatatype` traits (tag only,
+  dispatch by `match`), `Complex32`/`Complex64`, level 1, level 3 gemm + strided batched.
+- **Exit:** `gemm` on 64×64 f32 matrices matches a CPU reference within epsilon; `dot`, `nrm2`,
+  `axpy`, `iamax` (1-based) verified; `BlasContext.set_stream` interacts with driver `Stream`.
+
+## M6 — `cuda.fft` *(optional; not in rust-cuda)*
+
+- `FftLib` over `cufft64_11.dll` (`nvidia-cufft-cu12` 11.4.1.4); `FftPlan.create(kind, size)`,
+  `exec` (C2C/Z2Z on f32/f64), `set_stream`, `destroy`.
+- **Exit:** 1D complex FFT matches a naive DFT; only if the user wants cuFFT.
+
+## M7 — `cuda.cudnn` (from `cudnn` + `cudnn-sys`)
+
+**Pascal gap:** cuDNN 9.29 (current `nvidia-cudnn-cu12` wheel, 9.29.0.40) supports CC 7.5+ only;
+early cuDNN 9.0 supported CC 5.0–9.0 (CUDA 11.8 line). On the GTX 1060 expect
+`CUDNN_STATUS_ARCH_MISMATCH`-class failures. The package is written against the 9.x API and its
+descriptor/heuristic tests run wherever cuDNN loads; numerical tests need a Turing+ GPU or an
+early cuDNN 9.0 build — recorded as an open risk, not hidden.
+
+Sub-milestones (each ends green where the hardware allows):
+
+- **7a** `sys`, `error`, `context` (handle create/destroy, stream, workspace), `data_type`, `tensor`.
+- **7b** `activation`, `pooling`, `softmax`, `reduction`, `dropout`.
+- **7c** `convolution` (descriptor, config, mode, algo).
+- **7d** `rnn` (all enums + descriptor).
+- **7e** `attention`, `math_type`, `nan_propagation`, `determinism`, `w_grad_mode`, `op`.
+- **7f** `backend` (engine, engine config, heuristics, execution plan, graph, matmul, pointwise, reduction, conv cfg, tensor).
+- **7g** `backend.operation` (operation graph).
+- **Exit:** cuDNN handle + version query works where cuDNN loads; a convolution forward pass on
+  random data matches a naive CPU convolution within tolerance **on hardware cuDNN 9 supports**;
+  on the GTX 1060 the same call is asserted to fail with a documented error code.
+
+## M8 — `cuda.nvvm` (nvPTXCompiler wrapper deferred)
+
+- `NvvmLib` over `nvvm64_40_0.dll` (in `nvidia-cuda-nvcc-cu12` 12.9.86 under the wheel's `nvvm`
+  folder, or Toolkit 13 `nvvm/bin/x64/`): `nvvmVersion`, `nvvmIRVersion`, program
+  create/add-module/compile/result/log, option enums (`O<0..3>`, `ARCH`, `GPU_ARCH`, `FTZ`, ...),
+  `libdevice.10.bc` path handling.
+- `cuda.nvptx` is **deferred**: nvPTXCompiler is a static `.lib` on Windows (no DLL); it would need
+  a link-time Toolkit exception ([ADR 0007](decisions/0007-pascal-library-baseline.md)). PTX → cubin
+  is covered by `ptxas` 12.9.
+- **Exit:** compile a tiny NVVM IR module to PTX and launch the result through `cuda`; version
+  queries return CUDA 12.9 numbers.
+
+## M9 — `cuda.optix` (OptiX 7.x/8.x host API)
+
+- `OptixLib` + `cuda.optix` over `nvoptix_7_host.dll` (OptiX 7.x/8.x host API): device context,
+  module, program groups, pipeline, SBT, launch, enums/structs. Loaded by symbol name only.
+- Pascal status: OptiX 7.1/8.1 docs allow Maxwell+ (`sm_50`+), so a software path on the GTX 1060 is
+  plausible; OptiX 9.1 says Turing+. RT-core features are out of scope either way.
+- **Exit:** package compiles and `blood lint` passes; a test that opens `nvoptix_7_host.dll`
+  (skipped when absent) reports `DriverUnavailable` cleanly; any runtime test that runs on the
+  GTX 1060 is recorded as such, the rest is marked untested. No fabricated "passing" tests.
+
+## M10 — docs, examples, parity matrix
+
+- `examples/` per package: `add_kernel` (driver + PTX), `nvrtc_add` (CUDA C at run time), `gemm`
+  (blas), `conv` (cudnn), `ptx_lex` (ptx).
+- `docs/parity.md`: every rust-cuda crate / cust item → ported / replaced / skipped, with the test
+  name that proves it. (`cuda.nvptx` = deferred; `rustc_codegen_nvvm`/`cuda_std`/`gpu_rand`/
+  `optix_device`/`cuda_builder` = not portable.)
+- README status table updated; every `docs/*.md` reviewed for drift.

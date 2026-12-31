@@ -1,0 +1,154 @@
+/// Loader, `NvrtcLib` handle and the `@indirect` NVRTC symbol table (prototypes from
+/// `reference/cuda-12/include/nvrtc.h`, CUDA 12.9 / nvrtc64_120_0.dll).
+namespace cuda.nvrtc;
+
+/// Errors from the NVRTC layer: loader boundary errors plus `nvrtcResult` codes.
+@derive(Eq, Show)
+pub enum NvrtcError {
+    LibUnavailable
+    MissingSymbol { name: str }
+    NullProgram
+    InvalidArgument
+    CompileFailed { log: str }
+    Status { code: u32 }
+}
+
+/// kernel32 loader calls (exact names in `package.blood` `ffi.symbols`).
+pub extern service WinKernel {
+    pub fn load_library_ex_a(name: std.ffi.CStr, reserved: u64, flags: u32) -> u64 = "LoadLibraryExA";
+    pub fn get_proc_address(hmod: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress";
+    pub fn free_library(hmod: u64) -> i32 = "FreeLibrary";
+}
+
+/// `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` (application dir + user dirs + System32).
+pub const LOAD_SEARCH_DEFAULT_DIRS: u32 = 0x1000u32;
+/// `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` for a pinned absolute path.
+pub const LOAD_SEARCH_DLL_DIR: u32 = 0x1100u32;
+
+/// Capability authorizing indirect calls into NVRTC (sealed to this namespace).
+pub shareable extern service NvrtcCall {
+    @indirect priv fn nvrtcCreateProgram(fp: u64, mut prog: u64, @ptr src: [u8], name: std.ffi.CStr,
+        num_headers: i32, headers: u64, include_names: u64) -> i32;
+    @indirect priv fn nvrtcCompileProgram(fp: u64, prog: u64, num_options: i32, @ptr options: [u64]) -> i32;
+    @indirect priv fn nvrtcGetPTXSize(fp: u64, prog: u64, mut size: u64) -> i32;
+    @indirect priv fn nvrtcGetPTX(fp: u64, prog: u64, @ptr mut ptx: [u8]) -> i32;
+    @indirect priv fn nvrtcGetCUBINSize(fp: u64, prog: u64, mut size: u64) -> i32;
+    @indirect priv fn nvrtcGetCUBIN(fp: u64, prog: u64, @ptr mut cubin: [u8]) -> i32;
+    @indirect priv fn nvrtcGetProgramLogSize(fp: u64, prog: u64, mut size: u64) -> i32;
+    @indirect priv fn nvrtcGetProgramLog(fp: u64, prog: u64, @ptr mut log: [u8]) -> i32;
+    @indirect priv fn nvrtcVersion(fp: u64, mut major: i32, mut minor: i32) -> i32;
+    @indirect priv fn nvrtcDestroyProgram(fp: u64, mut prog: u64) -> i32;
+    @indirect priv fn nvrtcGetErrorString(fp: u64, code: i32) -> u64;
+}
+
+/// Resolved NVRTC exports.
+pub struct NvrtcSymbols {
+    priv nvrtcCreateProgram: u64
+    priv nvrtcCompileProgram: u64
+    priv nvrtcGetPTXSize: u64
+    priv nvrtcGetPTX: u64
+    priv nvrtcGetCUBINSize: u64
+    priv nvrtcGetCUBIN: u64
+    priv nvrtcGetProgramLogSize: u64
+    priv nvrtcGetProgramLog: u64
+    priv nvrtcVersion: u64
+    priv nvrtcDestroyProgram: u64
+    priv nvrtcGetErrorString: u64
+}
+
+/// Handle to the loaded NVRTC DLL plus its symbol table. Linear: `NvrtcLib.close(move l)`.
+/// `builtins` is the preloaded `nvrtc-builtins64_129.dll` handle (0 when opened by plain name).
+pub linear struct NvrtcLib {
+    priv hmod: u64
+    priv builtins: u64
+    priv syms: NvrtcSymbols
+}
+
+priv fn require_sym(hmod: u64, c_name: std.ffi.CStr, name: str) -> u64 needs { WinKernel } fails { NvrtcError } {
+    let fp = WinKernel.get_proc_address(hmod, c_name)
+    if fp == 0u64 {
+        let _ = WinKernel.free_library(hmod)
+        fail .MissingSymbol { name: name.clone() }
+    }
+    fp
+}
+
+priv fn resolve_symbols(hmod: u64) -> NvrtcSymbols needs { WinKernel } fails { NvrtcError } {
+    NvrtcSymbols {
+        nvrtcCreateProgram: require_sym(hmod, c"nvrtcCreateProgram", "nvrtcCreateProgram")?
+        nvrtcCompileProgram: require_sym(hmod, c"nvrtcCompileProgram", "nvrtcCompileProgram")?
+        nvrtcGetPTXSize: require_sym(hmod, c"nvrtcGetPTXSize", "nvrtcGetPTXSize")?
+        nvrtcGetPTX: require_sym(hmod, c"nvrtcGetPTX", "nvrtcGetPTX")?
+        nvrtcGetCUBINSize: require_sym(hmod, c"nvrtcGetCUBINSize", "nvrtcGetCUBINSize")?
+        nvrtcGetCUBIN: require_sym(hmod, c"nvrtcGetCUBIN", "nvrtcGetCUBIN")?
+        nvrtcGetProgramLogSize: require_sym(hmod, c"nvrtcGetProgramLogSize", "nvrtcGetProgramLogSize")?
+        nvrtcGetProgramLog: require_sym(hmod, c"nvrtcGetProgramLog", "nvrtcGetProgramLog")?
+        nvrtcVersion: require_sym(hmod, c"nvrtcVersion", "nvrtcVersion")?
+        nvrtcDestroyProgram: require_sym(hmod, c"nvrtcDestroyProgram", "nvrtcDestroyProgram")?
+        nvrtcGetErrorString: require_sym(hmod, c"nvrtcGetErrorString", "nvrtcGetErrorString")?
+    }
+}
+
+/// Loads `nvrtc64_120_0.dll` from the default search path (`System32`, app dir, PATH).
+/// Usually the DLL sits in the CUDA 12.9 wheel folder — use `open_path` for that.
+pub fn NvrtcLib.open() -> NvrtcLib needs { WinKernel } fails { NvrtcError } {
+    NvrtcLib.open_named(c"nvrtc64_120_0.dll", LOAD_SEARCH_DEFAULT_DIRS)?
+}
+
+/// Loads `nvrtc64_120_0.dll` from explicit absolute paths, preloading
+/// `nvrtc-builtins64_129.dll` from the same folder. NVRTC loads its builtins by plain name at
+/// compile time; without the preload `nvrtcCompileProgram` fails with
+/// `NVRTC_ERROR_BUILTIN_OPERATION_FAILURE` (7) — verified with a ctypes probe.
+pub fn NvrtcLib.open_path(dll: std.ffi.CStr, builtins: std.ffi.CStr) -> NvrtcLib
+    needs { WinKernel } fails { NvrtcError } {
+    let bh = WinKernel.load_library_ex_a(builtins, 0u64, LOAD_SEARCH_DLL_DIR)
+    if bh == 0u64 { fail .LibUnavailable }
+    let hmod = WinKernel.load_library_ex_a(dll, 0u64, LOAD_SEARCH_DLL_DIR)
+    if hmod == 0u64 {
+        let _ = WinKernel.free_library(bh)
+        fail .LibUnavailable
+    }
+    let syms = resolve_symbols(hmod) catch { e => {
+        let _ = WinKernel.free_library(hmod)
+        let _ = WinKernel.free_library(bh)
+        fail e
+    } }
+    NvrtcLib { hmod, builtins: bh, syms }
+}
+
+priv fn NvrtcLib.open_named(name: std.ffi.CStr, flags: u32) -> NvrtcLib needs { WinKernel } fails { NvrtcError } {
+    let hmod = WinKernel.load_library_ex_a(name, 0u64, flags)
+    if hmod == 0u64 { fail .LibUnavailable }
+    let syms = resolve_symbols(hmod)?
+    NvrtcLib { hmod, builtins: 0u64, syms }
+}
+
+/// `FreeLibrary`. Consumes the handle.
+pub fn NvrtcLib.close(move l: NvrtcLib) needs { WinKernel } {
+    let NvrtcLib { hmod, builtins, syms } = move l
+    let _ = syms
+    let _ = WinKernel.free_library(hmod)
+    if builtins != 0u64 { let _ = WinKernel.free_library(builtins) }
+}
+
+/// Reads a NUL-terminated C string (capped at 4096 bytes) into an owned `str`.
+priv fn read_cstr(addr: u64) -> str needs { std.Unsafe } {
+    let out: Vec<u8> = Vec.with_capacity(64)
+    if addr != 0u64 {
+        let p = std.ffi.Ptr<u8>.from_raw(addr)
+        let i: u64 = 0
+        while i < 4096u64 {
+            let b: u8 = p.add(i).read()
+            if b == 0u8 { break }
+            out.push(b)
+            i += 1u64
+        }
+    }
+    std.text.from_utf8_slice(out.view_of()) ?? ""
+}
+
+/// `nvrtcGetErrorString(code)` as an owned string.
+pub fn NvrtcLib.error_string(l: NvrtcLib, code: u32) -> str needs { std.Unsafe, NvrtcCall } {
+    let p = NvrtcCall.nvrtcGetErrorString(l.syms.nvrtcGetErrorString, code.to_i32())
+    read_cstr(p)
+}

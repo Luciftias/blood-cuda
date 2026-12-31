@@ -1,0 +1,489 @@
+/// PTX ISA lexer (port of rust-cuda's `crates/ptx/src/lexer.rs`).
+///
+/// Source is bytes (`[u8]`); tokens carry a half-open span `start..end` and an optional
+/// `TokenValue`. Deviations from the Rust lexer, all deliberate:
+/// - a bare `\r` is whitespace (the Rust lexer errors on it);
+/// - `/* ... */` comments are skipped to the closing `*/` (the Rust loop was off);
+/// - `0d` takes 16 hex digits (the Rust slice read 8);
+/// - keywords are matched in lowercase (PTX source is case-sensitive).
+namespace cuda.ptx;
+
+/// A lexing failure at byte offset `at`.
+@derive(Eq, Show)
+pub struct LexError {
+    pub at: u64
+    pub msg: str
+}
+
+/// One token: kind, its half-open byte span, and the parsed payload (`None` for punctuation).
+@derive(Copy, Eq)
+pub struct Token {
+    pub kind: TokenKind
+    pub start: u64
+    pub end: u64
+    pub value: Option<TokenValue>
+}
+
+/// Lexer state (index of the current byte, the `.0/.1/.2`-after-assign hack, brace depth).
+@derive(Copy)
+priv struct Lex {
+    cur: u64
+    prev_was_assign: bool
+    brace_stack: u32
+}
+
+priv fn is_digit(b: u8) -> bool { b >= 48u8 && b <= 57u8 }
+priv fn is_hex_digit(b: u8) -> bool {
+    is_digit(b) || (b >= 97u8 && b <= 102u8) || (b >= 65u8 && b <= 70u8)
+}
+priv fn is_octal_digit(b: u8) -> bool { b >= 48u8 && b <= 55u8 }
+priv fn is_bin_digit(b: u8) -> bool { b == 48u8 || b == 49u8 }
+priv fn is_alpha(b: u8) -> bool { (b >= 97u8 && b <= 122u8) || (b >= 65u8 && b <= 90u8) }
+
+/// `[A-Za-z_$%]`.
+priv fn is_ident_start(b: u8) -> bool { is_alpha(b) || b == 95u8 || b == 36u8 || b == 37u8 }
+/// `[A-Za-z0-9_$]`.
+priv fn is_ident_continue(b: u8) -> bool { is_alpha(b) || is_digit(b) || b == 95u8 || b == 36u8 }
+
+/// Advances `cur` by one and returns the new current byte (`None` at end of input).
+priv fn step(src: [u8], mut st: Lex) -> Option<u8> {
+    st.cur += 1u64
+    if st.cur < src.len() { .Some(src[st.cur]) } else { .None }
+}
+
+/// The byte after the current one.
+priv fn peek(src: [u8], st: Lex) -> Option<u8> {
+    if st.cur + 1u64 < src.len() { .Some(src[st.cur + 1u64]) } else { .None }
+}
+
+/// Advances while `pred` holds, stopping after consuming the first non-matching byte (or at end).
+/// Returns the index where the run started.
+priv fn eat_until(src: [u8], mut st: Lex, pred: |u8| -> bool) -> u64 {
+    let start = st.cur
+    loop {
+        match step(src, mut st) {
+            .Some(c) => {
+                if !pred(c) { break }
+            }
+            .None => break,
+        }
+    }
+    start
+}
+
+/// Source bytes as a `str` (ASCII by construction at every call site).
+priv fn text_of(src: [u8], start: u64, end: u64) -> str {
+    std.text.from_utf8_slice(src[start..end]) ?? ""
+}
+
+/// Whether every byte in `[start, end)` is ASCII alphanumeric.
+priv fn all_alnum(src: [u8], start: u64, end: u64) -> bool {
+    let i: u64 = start
+    while i < end {
+        let b = src[i]
+        if !(is_alpha(b) || is_digit(b)) { return false }
+        i += 1u64
+    }
+    true
+}
+
+/// Whether every byte in `[start, end)` is a lowercase letter, a digit or `_`.
+priv fn all_lower_us(src: [u8], start: u64, end: u64) -> bool {
+    let i: u64 = start
+    while i < end {
+        let b = src[i]
+        if !((b >= 97u8 && b <= 122u8) || is_digit(b) || b == 95u8) { return false }
+        i += 1u64
+    }
+    true
+}
+
+/// Whether every byte in `[start, end)` is a digit.
+priv fn all_digits(src: [u8], start: u64, end: u64) -> bool {
+    let i: u64 = start
+    while i < end {
+        if !is_digit(src[i]) { return false }
+        i += 1u64
+    }
+    true
+}
+
+/// Tokenizes `src`. Fails with `LexError { at, msg }` on the first bad byte.
+pub fn tokenize(src: [u8]) -> Vec<Token> fails { LexError } {
+    let out: Vec<Token> = Vec.new()
+    let st = Lex { cur: 0u64, prev_was_assign: false, brace_stack: 0u32 }
+    while st.cur < src.len() {
+        let tok = next_token(src, mut st)?
+        out.push(tok)
+    }
+    out
+}
+
+priv fn punctuation(kind: TokenKind, start: u64) -> Token {
+    Token { kind, start, end: start + 1u64, value: .None }
+}
+
+priv fn next_token(src: [u8], mut st: Lex) -> Token fails { LexError } {
+    loop {
+        let cur = st.cur
+        let c = src[cur]
+        if c != 37u8 && is_ident_start(c) { return opcode_or_ident(src, mut st) }
+        if is_digit(c) { return number(src, mut st)? }
+        match c {
+            34u8 => return string_tok(src, mut st)?,
+            46u8 => return dot(src, mut st)?,
+            126u8 => { st.cur += 1u64; return punctuation(.Tilde, cur) }
+            42u8 => { st.cur += 1u64; return punctuation(.Times, cur) }
+            45u8 => { st.cur += 1u64; return punctuation(.Minus, cur) }
+            43u8 => { st.cur += 1u64; return punctuation(.Plus, cur) }
+            44u8 => { st.cur += 1u64; return punctuation(.Comma, cur) }
+            64u8 => { st.cur += 1u64; return punctuation(.At, cur) }
+            91u8 => { st.cur += 1u64; return punctuation(.SquareBracketOpen, cur) }
+            93u8 => { st.cur += 1u64; return punctuation(.SquareBracketClose, cur) }
+            40u8 => { st.cur += 1u64; return punctuation(.ParenOpen, cur) }
+            41u8 => { st.cur += 1u64; return punctuation(.ParenClose, cur) }
+            58u8 => { st.cur += 1u64; return punctuation(.Colon, cur) }
+            59u8 => { st.cur += 1u64; return punctuation(.Semicolon, cur) }
+            125u8 => {
+                if st.prev_was_assign {
+                    if st.brace_stack > 0u32 { st.brace_stack -= 1u32 }
+                    if st.brace_stack == 0u32 { st.prev_was_assign = false }
+                }
+                st.cur += 1u64
+                return punctuation(.CurlyBracketClose, cur)
+            }
+            123u8 => {
+                if st.prev_was_assign { st.brace_stack += 1u32 }
+                st.cur += 1u64
+                return punctuation(.CurlyBracketOpen, cur)
+            }
+            94u8 => { st.cur += 1u64; return punctuation(.Xor, cur) }
+            63u8 => { st.cur += 1u64; return punctuation(.QuestionMark, cur) }
+            38u8 => {
+                if peek(src, st) == .Some(38u8) {
+                    st.cur += 2u64
+                    return Token { kind: .LogicalAnd, start: cur, end: cur + 2u64, value: .None }
+                }
+                st.cur += 1u64
+                return punctuation(.And, cur)
+            }
+            124u8 => {
+                if peek(src, st) == .Some(124u8) {
+                    st.cur += 2u64
+                    return Token { kind: .LogicalOr, start: cur, end: cur + 2u64, value: .None }
+                }
+                st.cur += 1u64
+                return punctuation(.Or, cur)
+            }
+            61u8 => {
+                if peek(src, st) == .Some(61u8) {
+                    st.cur += 2u64
+                    return Token { kind: .Equals, start: cur, end: cur + 2u64, value: .None }
+                }
+                st.prev_was_assign = true
+                st.cur += 1u64
+                return punctuation(.Assign, cur)
+            }
+            33u8 => {
+                match step(src, mut st) {
+                    .Some(61u8) => {
+                        let _ = step(src, mut st)
+                        return Token { kind: .NotEquals, start: cur, end: st.cur, value: .None }
+                    }
+                    _ => return Token { kind: .Bang, start: cur, end: st.cur, value: .None },
+                }
+            }
+            60u8 => {
+                match step(src, mut st) {
+                    .Some(60u8) => {
+                        let _ = step(src, mut st)
+                        return Token { kind: .LeftShift, start: cur, end: st.cur, value: .None }
+                    }
+                    .Some(61u8) => {
+                        let _ = step(src, mut st)
+                        return Token { kind: .LessThanOrEqualTo, start: cur, end: st.cur, value: .None }
+                    }
+                    _ => return Token { kind: .LessThan, start: cur, end: st.cur, value: .None },
+                }
+            }
+            62u8 => {
+                match step(src, mut st) {
+                    .Some(62u8) => {
+                        let _ = step(src, mut st)
+                        return Token { kind: .RightShift, start: cur, end: st.cur, value: .None }
+                    }
+                    .Some(61u8) => {
+                        let _ = step(src, mut st)
+                        return Token { kind: .GreaterThanOrEqualTo, start: cur, end: st.cur, value: .None }
+                    }
+                    _ => return Token { kind: .GreaterThan, start: cur, end: st.cur, value: .None },
+                }
+            }
+            10u8 => { let _ = step(src, mut st) }
+            13u8 => { let _ = step(src, mut st) }
+            47u8 => {
+                match peek(src, st) {
+                    .Some(47u8) => {
+                        let _ = step(src, mut st)
+                        let _ = eat_until(src, mut st, { b => b != 10u8 && b != 13u8 })
+                        if st.cur < src.len() && src[st.cur] == 13u8 && peek(src, st) == .Some(10u8) {
+                            let _ = step(src, mut st)
+                        }
+                    }
+                    .Some(42u8) => {
+                        let _ = step(src, mut st)
+                        // skip to the closing "*/" (inclusive)
+                        loop {
+                            match step(src, mut st) {
+                                .None => fail LexError { at: cur, msg: "unterminated block comment" },
+                                .Some(42u8) => {
+                                    if peek(src, st) == .Some(47u8) {
+                                        let _ = step(src, mut st)
+                                        let _ = step(src, mut st)
+                                        break
+                                    }
+                                }
+                                .Some(_) => (),
+                            }
+                        }
+                    }
+                    _ => {
+                        st.cur += 1u64
+                        return punctuation(.Divide, cur)
+                    }
+                }
+            }
+            37u8 => {
+                match peek(src, st) {
+                    .Some(p) => {
+                        if is_ident_continue(p) { return opcode_or_ident(src, mut st) }
+                        st.cur += 1u64
+                        return punctuation(.Modulo, cur)
+                    }
+                    .None => {
+                        st.cur += 1u64
+                        return punctuation(.Modulo, cur)
+                    }
+                }
+            }
+            32u8 => { let _ = step(src, mut st) }
+            9u8 => { let _ = step(src, mut st) }
+            _ => fail LexError { at: cur, msg: "unexpected byte" },
+        }
+    }
+}
+
+/// Instruction opcode or identifier (`abs`, `add`, `%r1`, `foo`).
+priv fn opcode_or_ident(src: [u8], mut st: Lex) -> Token {
+    let cur = st.cur
+    let start = eat_until(src, mut st, { b => is_ident_continue(b) })
+    if all_alnum(src, start, st.cur) {
+        let word = text_of(src, start, st.cur)
+        match InstructionKind.parse(word) {
+            .Some(k) => {
+                return Token { kind: .Instruction, start: cur, end: st.cur, value: .Some(.Instruction(k)) }
+            }
+            .None => (),
+        }
+    }
+    Token { kind: .Ident, start: cur, end: st.cur, value: .Some(.Ident) }
+}
+
+/// `"..."` string literal with backslash escapes (the payload is the raw span).
+priv fn string_tok(src: [u8], mut st: Lex) -> Token fails { LexError } {
+    let start = st.cur
+    loop {
+        match step(src, mut st) {
+            .None => fail LexError { at: start, msg: "unterminated string literal" },
+            .Some(92u8) => { let _ = step(src, mut st) }
+            .Some(34u8) => {
+                let _ = step(src, mut st)
+                return Token { kind: .String, start, end: st.cur, value: .None }
+            }
+            .Some(_) => (),
+        }
+    }
+}
+
+/// Integer and floating literals (decimal, `0x`, `0b`, `0` octal, `0f` float bits, `0d` double bits,
+/// trailing `.` fractional part, trailing `U` suffix).
+priv fn number(src: [u8], mut st: Lex) -> Token fails { LexError } {
+    let start = st.cur
+    let val: u64 = 0u64
+    if src[start] == 46u8 {
+        let _ = eat_until(src, mut st, { b => is_digit(b) })
+        let word = text_of(src, start, st.cur)
+        let v = std.num.parse_f64(word) catch { _ => fail LexError { at: start, msg: "bad float literal" } }
+        return Token { kind: .Double, start, end: st.cur, value: .Some(.DoubleBits(v.to_bits())) }
+    }
+    if src[start] != 48u8 {
+        let is_double = false
+        loop {
+            match step(src, mut st) {
+                .Some(n) => {
+                    if is_digit(n) {
+                        // keep going
+                    } else if n == 46u8 {
+                        is_double = true
+                    } else {
+                        break
+                    }
+                }
+                .None => break,
+            }
+        }
+        let word = text_of(src, start, st.cur)
+        if is_double {
+            let v = std.num.parse_f64(word) catch { _ => fail LexError { at: start, msg: "bad float literal" } }
+            return Token { kind: .Double, start, end: st.cur, value: .Some(.DoubleBits(v.to_bits())) }
+        }
+        val = std.num.parse_u64(word) catch { _ => fail LexError { at: start, msg: "bad integer literal" } }
+    } else {
+        match step(src, mut st) {
+            .None => val = 0u64,
+            .Some(46u8) => {
+                let _ = eat_until(src, mut st, { b => is_digit(b) })
+                let word = text_of(src, start, st.cur)
+                let v = std.num.parse_f64(word) catch { _ => fail LexError { at: start, msg: "bad float literal" } }
+                return Token { kind: .Double, start, end: st.cur, value: .Some(.DoubleBits(v.to_bits())) }
+            }
+            .Some(120u8) => {
+                let _ = step(src, mut st)
+                let hs = eat_until(src, mut st, { b => is_hex_digit(b) })
+                let word = text_of(src, hs, st.cur)
+                val = std.num.parse_u64_radix(word, 16u8) catch { _ => fail LexError { at: start, msg: "bad hex literal" } }
+            }
+            .Some(88u8) => {
+                let _ = step(src, mut st)
+                let hs = eat_until(src, mut st, { b => is_hex_digit(b) })
+                let word = text_of(src, hs, st.cur)
+                val = std.num.parse_u64_radix(word, 16u8) catch { _ => fail LexError { at: start, msg: "bad hex literal" } }
+            }
+            .Some(98u8) => {
+                let _ = step(src, mut st)
+                let hs = eat_until(src, mut st, { b => is_bin_digit(b) })
+                let word = text_of(src, hs, st.cur)
+                val = std.num.parse_u64_radix(word, 2u8) catch { _ => fail LexError { at: start, msg: "bad binary literal" } }
+            }
+            .Some(66u8) => {
+                let _ = step(src, mut st)
+                let hs = eat_until(src, mut st, { b => is_bin_digit(b) })
+                let word = text_of(src, hs, st.cur)
+                val = std.num.parse_u64_radix(word, 2u8) catch { _ => fail LexError { at: start, msg: "bad binary literal" } }
+            }
+            .Some(102u8) => {
+                let _ = step(src, mut st)
+                if src.len() - st.cur < 8u64 { fail LexError { at: st.cur, msg: "0f needs 8 hex digits" } }
+                let word = text_of(src, st.cur, st.cur + 8u64)
+                let k: u64 = 0
+                while k < 8u64 { let _ = step(src, mut st); k += 1u64 }
+                let raw = std.num.parse_u64_radix(word, 16u8) catch { _ => fail LexError { at: start, msg: "bad 0f literal" } }
+                return Token { kind: .Float, start, end: st.cur, value: .Some(.FloatBits(raw.to_u32())) }
+            }
+            .Some(70u8) => {
+                let _ = step(src, mut st)
+                if src.len() - st.cur < 8u64 { fail LexError { at: st.cur, msg: "0f needs 8 hex digits" } }
+                let word = text_of(src, st.cur, st.cur + 8u64)
+                let k: u64 = 0
+                while k < 8u64 { let _ = step(src, mut st); k += 1u64 }
+                let raw = std.num.parse_u64_radix(word, 16u8) catch { _ => fail LexError { at: start, msg: "bad 0f literal" } }
+                return Token { kind: .Float, start, end: st.cur, value: .Some(.FloatBits(raw.to_u32())) }
+            }
+            .Some(100u8) => {
+                let _ = step(src, mut st)
+                if src.len() - st.cur < 16u64 { fail LexError { at: st.cur, msg: "0d needs 16 hex digits" } }
+                let word = text_of(src, st.cur, st.cur + 16u64)
+                let k: u64 = 0
+                while k < 16u64 { let _ = step(src, mut st); k += 1u64 }
+                let raw = std.num.parse_u64_radix(word, 16u8) catch { _ => fail LexError { at: start, msg: "bad 0d literal" } }
+                return Token { kind: .Double, start, end: st.cur, value: .Some(.DoubleBits(raw)) }
+            }
+            .Some(68u8) => {
+                let _ = step(src, mut st)
+                if src.len() - st.cur < 16u64 { fail LexError { at: st.cur, msg: "0d needs 16 hex digits" } }
+                let word = text_of(src, st.cur, st.cur + 16u64)
+                let k: u64 = 0
+                while k < 16u64 { let _ = step(src, mut st); k += 1u64 }
+                let raw = std.num.parse_u64_radix(word, 16u8) catch { _ => fail LexError { at: start, msg: "bad 0d literal" } }
+                return Token { kind: .Double, start, end: st.cur, value: .Some(.DoubleBits(raw)) }
+            }
+            .Some(c) => {
+                if is_octal_digit(c) {
+                    let hs = eat_until(src, mut st, { b => is_octal_digit(b) })
+                    let word = text_of(src, hs, st.cur)
+                    val = std.num.parse_u64_radix(word, 8u8) catch { _ => fail LexError { at: start, msg: "bad octal literal" } }
+                } else {
+                    val = 0u64
+                }
+            }
+        }
+    }
+    // per the PTX spec: signed unless the value exceeds i64 or a trailing `U` is present
+    let is_signed = true
+    if st.cur < src.len() && src[st.cur] == 85u8 {
+        let _ = step(src, mut st)
+        is_signed = false
+    } else if val > 9223372036854775807u64 {
+        is_signed = false
+    }
+    if is_signed {
+        Token { kind: .SignedInt, start, end: st.cur, value: .Some(.SignedInt(val.to_i64())) }
+    } else {
+        Token { kind: .UnsignedInt, start, end: st.cur, value: .Some(.UnsignedInt(val)) }
+    }
+}
+
+/// A `.`-prefixed word: directive, reserved type, instruction option, `.0/.1/.2` modifier, a
+/// dot-prefixed number, a `debug*` ident, or a plain `.` token.
+priv fn dot(src: [u8], mut st: Lex) -> Token fails { LexError } {
+    let start = st.cur
+    match step(src, mut st) {
+        .None => return Token { kind: .Dot, start, end: st.cur, value: .None },
+        .Some(c) => {
+            if !is_ident_continue(c) {
+                return Token { kind: .Dot, start, end: st.cur, value: .None }
+            }
+        }
+    }
+    let prev_was_assign = st.prev_was_assign
+    let istart = st.cur
+    let _ = eat_until(src, mut st, { b => is_ident_continue(b) })
+    let word = text_of(src, istart, st.cur)
+    if all_lower_us(src, istart, st.cur) {
+        if all_digits(src, istart, st.cur) {
+            let full = text_of(src, start, st.cur)
+            if full == ".0" && prev_was_assign {
+                return Token { kind: .Option, start, end: st.cur, value: .Some(.Option(.Dim0)) }
+            }
+            if full == ".1" && prev_was_assign {
+                return Token { kind: .Option, start, end: st.cur, value: .Some(.Option(.Dim1)) }
+            }
+            if full == ".2" && prev_was_assign {
+                return Token { kind: .Option, start, end: st.cur, value: .Some(.Option(.Dim2)) }
+            }
+            let parsed: Result<f64, std.Malformed> = try std.num.parse_f64(full)
+            match parsed {
+                .Ok(v) => {
+                    return Token { kind: .Double, start, end: st.cur, value: .Some(.DoubleBits(v.to_bits())) }
+                }
+                .Err(_) => (),
+            }
+        }
+        match DirectiveKind.parse(word) {
+            .Some(k) => return Token { kind: .Directive, start, end: st.cur, value: .Some(.Directive(k)) },
+            .None => (),
+        }
+        match ReservedType.parse(word) {
+            .Some(k) => return Token { kind: .Type, start, end: st.cur, value: .Some(.Type(k)) },
+            .None => (),
+        }
+        match InstructionOption.parse(word) {
+            .Some(k) => return Token { kind: .Option, start, end: st.cur, value: .Some(.Option(k)) },
+            .None => (),
+        }
+        if word.starts_with("debug") {
+            return Token { kind: .Ident, start, end: st.cur, value: .Some(.Ident) }
+        }
+    }
+    fail LexError { at: start, msg: "expected a PTX directive, reserved type or option after `.`" }
+}

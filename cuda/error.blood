@@ -1,0 +1,223 @@
+/// Error type for every `cuda` wrapper. The raw `CUresult` code is preserved in `Error.Cuda`;
+/// `CuResult` names the codes `cust::error::CudaError` knows (values from cuda.h's `cudaError_enum`).
+///
+/// `Error` is not `Copy` (the `str` fields own their bytes); `CuResult` is a plain fieldless enum.
+namespace cuda.error;
+
+@derive(Eq, Show)
+pub enum Error {
+    DriverUnavailable
+    MissingSymbol { name: str }
+    InvalidArgument
+    NullHandle { what: str }
+    Cuda { code: u32 }
+}
+
+/// Typed view of `CUresult` (CUDA_SUCCESS = 0 is not a variant: success is `Ok`).
+@derive(Copy, Eq, Hash, Show)
+pub enum CuResult {
+    InvalidValue
+    OutOfMemory
+    NotInitialized
+    Deinitialized
+    ProfilerDisabled
+    ProfilerNotInitialized
+    ProfilerAlreadyStarted
+    ProfilerAlreadyStopped
+    NoDevice
+    InvalidDevice
+    InvalidImage
+    InvalidContext
+    ContextAlreadyCurrent
+    MapFailed
+    UnmapFailed
+    ArrayIsMapped
+    AlreadyMapped
+    NoBinaryForGpu
+    AlreadyAcquired
+    NotMapped
+    NotMappedAsArray
+    NotMappedAsPointer
+    EccUncorrectable
+    UnsupportedLimit
+    ContextAlreadyInUse
+    PeerAccessUnsupported
+    InvalidPtx
+    InvalidGraphicsContext
+    NvlinkUncorrectable
+    UnsupportedPtxVersion
+    InvalidSource
+    FileNotFound
+    SharedObjectSymbolNotFound
+    SharedObjectInitFailed
+    OperatingSystemError
+    InvalidHandle
+    NotFound
+    NotReady
+    IllegalAddress
+    LaunchOutOfResources
+    LaunchTimeout
+    LaunchIncompatibleTexturing
+    PeerAccessAlreadyEnabled
+    PeerAccessNotEnabled
+    PrimaryContextActive
+    ContextIsDestroyed
+    AssertError
+    TooManyPeers
+    HostMemoryAlreadyRegistered
+    HostMemoryNotRegistered
+    HardwareStackError
+    IllegalInstruction
+    MisalignedAddress
+    InvalidAddressSpace
+    InvalidProgramCounter
+    LaunchFailed
+    NotPermitted
+    NotSupported
+    UnknownError
+}
+
+/// Raw `CUresult` code of a `CuResult`.
+pub fn CuResult.code(r: CuResult) -> u32 {
+    match r {
+        .InvalidValue => 1u32
+        .OutOfMemory => 2u32
+        .NotInitialized => 3u32
+        .Deinitialized => 4u32
+        .ProfilerDisabled => 5u32
+        .ProfilerNotInitialized => 6u32
+        .ProfilerAlreadyStarted => 7u32
+        .ProfilerAlreadyStopped => 8u32
+        .NoDevice => 100u32
+        .InvalidDevice => 101u32
+        .InvalidImage => 200u32
+        .InvalidContext => 201u32
+        .ContextAlreadyCurrent => 202u32
+        .MapFailed => 205u32
+        .UnmapFailed => 206u32
+        .ArrayIsMapped => 207u32
+        .AlreadyMapped => 208u32
+        .NoBinaryForGpu => 209u32
+        .AlreadyAcquired => 210u32
+        .NotMapped => 211u32
+        .NotMappedAsArray => 212u32
+        .NotMappedAsPointer => 213u32
+        .EccUncorrectable => 214u32
+        .UnsupportedLimit => 215u32
+        .ContextAlreadyInUse => 216u32
+        .PeerAccessUnsupported => 217u32
+        .InvalidPtx => 218u32
+        .InvalidGraphicsContext => 219u32
+        .NvlinkUncorrectable => 220u32
+        .UnsupportedPtxVersion => 222u32
+        .InvalidSource => 300u32
+        .FileNotFound => 301u32
+        .SharedObjectSymbolNotFound => 302u32
+        .SharedObjectInitFailed => 303u32
+        .OperatingSystemError => 304u32
+        .InvalidHandle => 400u32
+        .NotFound => 500u32
+        .NotReady => 600u32
+        .IllegalAddress => 700u32
+        .LaunchOutOfResources => 701u32
+        .LaunchTimeout => 702u32
+        .LaunchIncompatibleTexturing => 703u32
+        .PeerAccessAlreadyEnabled => 704u32
+        .PeerAccessNotEnabled => 705u32
+        .PrimaryContextActive => 708u32
+        .ContextIsDestroyed => 709u32
+        .AssertError => 710u32
+        .TooManyPeers => 711u32
+        .HostMemoryAlreadyRegistered => 712u32
+        .HostMemoryNotRegistered => 713u32
+        .HardwareStackError => 714u32
+        .IllegalInstruction => 715u32
+        .MisalignedAddress => 716u32
+        .InvalidAddressSpace => 717u32
+        .InvalidProgramCounter => 718u32
+        .LaunchFailed => 719u32
+        .NotPermitted => 800u32
+        .NotSupported => 801u32
+        .UnknownError => 999u32
+    }
+}
+
+/// `CuResult` for a raw code (`None` for codes this table does not list).
+pub fn CuResult.from_code(n: u32) -> Option<CuResult> {
+    match n {
+        1u32 => .Some(.InvalidValue)
+        2u32 => .Some(.OutOfMemory)
+        3u32 => .Some(.NotInitialized)
+        4u32 => .Some(.Deinitialized)
+        5u32 => .Some(.ProfilerDisabled)
+        6u32 => .Some(.ProfilerNotInitialized)
+        7u32 => .Some(.ProfilerAlreadyStarted)
+        8u32 => .Some(.ProfilerAlreadyStopped)
+        100u32 => .Some(.NoDevice)
+        101u32 => .Some(.InvalidDevice)
+        200u32 => .Some(.InvalidImage)
+        201u32 => .Some(.InvalidContext)
+        202u32 => .Some(.ContextAlreadyCurrent)
+        205u32 => .Some(.MapFailed)
+        206u32 => .Some(.UnmapFailed)
+        207u32 => .Some(.ArrayIsMapped)
+        208u32 => .Some(.AlreadyMapped)
+        209u32 => .Some(.NoBinaryForGpu)
+        210u32 => .Some(.AlreadyAcquired)
+        211u32 => .Some(.NotMapped)
+        212u32 => .Some(.NotMappedAsArray)
+        213u32 => .Some(.NotMappedAsPointer)
+        214u32 => .Some(.EccUncorrectable)
+        215u32 => .Some(.UnsupportedLimit)
+        216u32 => .Some(.ContextAlreadyInUse)
+        217u32 => .Some(.PeerAccessUnsupported)
+        218u32 => .Some(.InvalidPtx)
+        219u32 => .Some(.InvalidGraphicsContext)
+        220u32 => .Some(.NvlinkUncorrectable)
+        222u32 => .Some(.UnsupportedPtxVersion)
+        300u32 => .Some(.InvalidSource)
+        301u32 => .Some(.FileNotFound)
+        302u32 => .Some(.SharedObjectSymbolNotFound)
+        303u32 => .Some(.SharedObjectInitFailed)
+        304u32 => .Some(.OperatingSystemError)
+        400u32 => .Some(.InvalidHandle)
+        500u32 => .Some(.NotFound)
+        600u32 => .Some(.NotReady)
+        700u32 => .Some(.IllegalAddress)
+        701u32 => .Some(.LaunchOutOfResources)
+        702u32 => .Some(.LaunchTimeout)
+        703u32 => .Some(.LaunchIncompatibleTexturing)
+        704u32 => .Some(.PeerAccessAlreadyEnabled)
+        705u32 => .Some(.PeerAccessNotEnabled)
+        708u32 => .Some(.PrimaryContextActive)
+        709u32 => .Some(.ContextIsDestroyed)
+        710u32 => .Some(.AssertError)
+        711u32 => .Some(.TooManyPeers)
+        712u32 => .Some(.HostMemoryAlreadyRegistered)
+        713u32 => .Some(.HostMemoryNotRegistered)
+        714u32 => .Some(.HardwareStackError)
+        715u32 => .Some(.IllegalInstruction)
+        716u32 => .Some(.MisalignedAddress)
+        717u32 => .Some(.InvalidAddressSpace)
+        718u32 => .Some(.InvalidProgramCounter)
+        719u32 => .Some(.LaunchFailed)
+        800u32 => .Some(.NotPermitted)
+        801u32 => .Some(.NotSupported)
+        999u32 => .Some(.UnknownError)
+        _ => .None
+    }
+}
+
+/// Raw code of `Error.Cuda` (`None` for boundary errors).
+pub fn Error.code(e: Error) -> Option<u32> {
+    match e {
+        .Cuda { code } => .Some(code)
+        _ => .None
+    }
+}
+
+/// Maps a `CUresult` (`0` = success) to `Ok`/`Error.Cuda { code }`.
+pub fn check(rc: i32) -> () fails { Error } {
+    if rc == 0i32 { return }
+    fail .Cuda { code: rc.to_u32() }
+}

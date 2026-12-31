@@ -1,0 +1,90 @@
+/// Run-time JIT linking: `cuLinkCreate_v2`, `cuLinkAddData_v2`, `cuLinkComplete`, `cuLinkDestroy`.
+namespace cuda.link;
+
+/// `CUjitInputType` (cuda.h `CUjitInputType_enum`).
+@derive(Copy, Eq)
+pub enum LinkInput { Ptx, Cubin, Fatbin, Object, Library }
+
+/// `CUjitInputType` value.
+pub fn LinkInput.code(i: LinkInput) -> i32 {
+    match i {
+        .Ptx => cuda.sys.CU_JIT_INPUT_PTX
+        .Cubin => cuda.sys.CU_JIT_INPUT_CUBIN
+        .Fatbin => cuda.sys.CU_JIT_INPUT_FATBINARY
+        .Object => cuda.sys.CU_JIT_INPUT_OBJECT
+        .Library => cuda.sys.CU_JIT_INPUT_LIBRARY
+    }
+}
+
+/// A link state (`cuLinkCreate_v2` / `cuLinkDestroy`). Linear.
+pub linear struct Linker {
+    priv raw: u64
+}
+
+/// Raw `CUlinkState`.
+pub fn Linker.raw(l: Linker) -> u64 { l.raw }
+
+/// `cuLinkCreate_v2` with no options.
+pub fn Linker.create(d: cuda.sys.Driver) -> Linker
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let no_codes: Vec<i32> = Vec.new()
+    let no_values: Vec<u64> = Vec.new()
+    let state: u64 = 0u64
+    cuda.error.check(cuda.sys.cuLinkCreate_v2(d, 0u32, no_codes.view_of(), no_values.view_of(), mut state))?
+    if state == 0u64 { fail .NullHandle { what: "CUlinkState" } }
+    Linker { raw: state }
+}
+
+/// `cuLinkAddData_v2` with no per-input options.
+pub fn Linker.add_data(d: cuda.sys.Driver, mut l: Linker, kind: LinkInput, name: std.ffi.CStr, data: [u8])
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    if data.len() == 0u64 { fail .InvalidArgument }
+    let no_codes: Vec<i32> = Vec.new()
+    let no_values: Vec<u64> = Vec.new()
+    cuda.error.check(cuda.sys.cuLinkAddData_v2(d, l.raw, kind.code(), data, data.len(), name,
+        0u32, no_codes.view_of(), no_values.view_of()))?
+}
+
+/// `cuLinkAddData_v2` with PTX text (NUL-terminated copy is passed; size includes the NUL).
+pub fn Linker.add_ptx(d: cuda.sys.Driver, mut l: Linker, name: std.ffi.CStr, ptx: str)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let bytes: Vec<u8> = std.bytes.of_str(ptx)
+    bytes.push(0u8)
+    Linker.add_data(d, mut l, .Ptx, name, bytes.view_of())?
+}
+
+/// `cuLinkAddData_v2` with cubin bytes.
+pub fn Linker.add_cubin(d: cuda.sys.Driver, mut l: Linker, name: std.ffi.CStr, cubin: [u8])
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    Linker.add_data(d, mut l, .Cubin, name, cubin)?
+}
+
+/// `cuLinkComplete` — copies the resulting cubin bytes out. Borrows the linker: the cubin lives
+/// in the link state until `Linker.close(d, move l)` (`cuLinkDestroy`) runs, so keep the linker
+/// under a `defer Linker.close(d, move l)?` and load the bytes with `Module.from_cubin` before
+/// the scope ends.
+pub fn Linker.complete(d: cuda.sys.Driver, l: Linker) -> Vec<u8>
+    needs { std.Unsafe, cuda.sys.CuCall } fails { cuda.error.Error } {
+    let raw = l.raw
+    let cubin: u64 = 0u64
+    let size: u64 = 0u64
+    cuda.error.check(cuda.sys.cuLinkComplete(d, raw, mut cubin, mut size))?
+    let out: Vec<u8> = Vec.with_capacity(size)
+    if cubin != 0u64 && size > 0u64 {
+        let p = std.ffi.Ptr.from_raw<u8>(cubin)
+        let i: u64 = 0
+        while i < size {
+            out.push(p.read_at(i))
+            i += 1
+        }
+    }
+    if out.len() == 0u64 { fail .InvalidArgument }
+    out
+}
+
+/// `cuLinkDestroy` without completing. Consumes the linker.
+pub fn Linker.close(d: cuda.sys.Driver, move l: Linker)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let Linker { raw } = move l
+    cuda.error.check(cuda.sys.cuLinkDestroy(d, raw))?
+}

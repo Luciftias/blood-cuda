@@ -1,0 +1,79 @@
+/// CUDA arrays: `cuArray3DCreate_v2`, `cuArray3DGetDescriptor_v2`, `cuArrayDestroy`,
+/// `cuMemcpyHtoA_v2`, `cuMemcpyAtoH_v2`.
+namespace cuda.array;
+
+/// `CUarray_format` values are the `CU_AD_FORMAT_*` constants in `cuda.sys`.
+/// Owned `CUarray` (`cuArray3DCreate_v2` / `cuArrayDestroy`). Linear.
+pub linear struct DeviceArray {
+    priv raw: u64
+}
+
+/// Raw `CUarray`.
+pub fn DeviceArray.raw(a: DeviceArray) -> u64 { a.raw }
+
+/// `CUDA_ARRAY3D_DESCRIPTOR` as read back from `cuArray3DGetDescriptor_v2`.
+@derive(Copy, Eq)
+pub struct ArrayDescriptor {
+    pub width: u64
+    pub height: u64
+    pub depth: u64
+    pub format: u32
+    pub num_channels: u32
+    pub flags: u32
+}
+
+/// `cuArray3DCreate_v2` — a 2-D array (`Depth = 0`, `Flags = 0`).
+pub fn DeviceArray.create_2d(d: cuda.sys.Driver, width: u64, height: u64, format: u32, num_channels: u32)
+    -> DeviceArray needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let desc = cuda.sys.CUDA_ARRAY3D_DESCRIPTOR {
+        width,
+        height,
+        depth: 0u64,
+        format,
+        num_channels,
+        flags: 0u32,
+    }
+    let raw: u64 = 0u64
+    cuda.error.check(cuda.sys.cuArray3DCreate_v2(d, mut raw, desc))?
+    if raw == 0u64 { fail .NullHandle { what: "CUarray" } }
+    DeviceArray { raw }
+}
+
+/// `cuArray3DGetDescriptor_v2` (decoded from the 40-byte `CUDA_ARRAY3D_DESCRIPTOR`).
+pub fn DeviceArray.descriptor(d: cuda.sys.Driver, a: DeviceArray) -> ArrayDescriptor
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let w: Vec<u64> = Vec.filled(5u64, 0u64)
+    cuda.error.check(cuda.sys.cuArray3DGetDescriptor_v2(d, mut w.items.slice_mut(0u64, 5u64), a.raw))?
+    ArrayDescriptor {
+        width: w[0],
+        height: w[1],
+        depth: w[2],
+        format: (w[3] & 0xffff_ffffu64).to_u32(),
+        num_channels: (w[3] >> 32u64).to_u32(),
+        flags: (w[4] & 0xffff_ffffu64).to_u32(),
+    }
+}
+
+/// `cuArrayDestroy`. Consumes the array.
+pub fn DeviceArray.destroy(d: cuda.sys.Driver, move a: DeviceArray)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let DeviceArray { raw } = move a
+    cuda.error.check(cuda.sys.cuArrayDestroy(d, raw))?
+}
+
+/// `cuMemcpyHtoA_v2` — copies host bytes into the array at `offset`.
+/// Note: on the driver build used here (582.66 / CUDA 13.0, WDDM) both `cuMemcpyHtoA_v2` and
+/// `cuMemcpyAtoH_v2` return `CUDA_ERROR_INVALID_VALUE` (1) even for valid arrays (ctypes probe),
+/// while `cuMemcpy2D_v2` host/device <-> array works. Prefer 2D copies (see `m2_tests.blood`).
+pub fn DeviceArray.copy_from_host(d: cuda.sys.Driver, a: DeviceArray, offset: u64, src: [u8])
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    if src.len() == 0u64 { return }
+    cuda.error.check(cuda.sys.cuMemcpyHtoA_v2(d, a.raw, offset, src, src.len()))?
+}
+
+/// `cuMemcpyAtoH_v2` — copies bytes out of the array at `offset`.
+pub fn DeviceArray.copy_to_host(d: cuda.sys.Driver, a: DeviceArray, offset: u64, mut dst: [u8])
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    if dst.len() == 0u64 { return }
+    cuda.error.check(cuda.sys.cuMemcpyAtoH_v2(d, mut dst, a.raw, offset, dst.len()))?
+}

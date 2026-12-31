@@ -1,0 +1,137 @@
+/// Modules (loaded device code): `cuModuleLoadData`, `cuModuleLoadDataEx`, `cuModuleGetFunction`,
+/// `cuModuleGetGlobal_v2`, `cuModuleUnload`.
+namespace cuda.module;
+
+/// Owned `CUmodule` (linear: unload with `Module.unload(d, move m)`).
+pub linear struct Module {
+    priv raw: u64
+}
+
+/// Raw `CUmodule`.
+pub fn Module.raw(m: Module) -> u64 { m.raw }
+
+/// NUL-terminated copy of a `str` (`cuModuleLoadData` reads PTX as a C string).
+priv fn cstr_bytes(s: str) -> Vec<u8> {
+    let bytes: Vec<u8> = std.bytes.of_str(s)
+    bytes.push(0u8)
+    bytes
+}
+
+/// `cuModuleLoadData` with PTX text — the driver JITs it for the current context's device.
+pub fn Module.from_ptx(d: cuda.sys.Driver, ptx: str) -> Module
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let image: Vec<u8> = cstr_bytes(ptx)
+    let raw: u64 = 0u64
+    cuda.error.check(cuda.sys.cuModuleLoadData(d, mut raw, image.view_of()))?
+    if raw == 0u64 { fail .NullHandle { what: "CUmodule" } }
+    Module { raw }
+}
+
+/// `cuModuleLoadData` with cubin (ELF) bytes.
+pub fn Module.from_cubin(d: cuda.sys.Driver, bytes: [u8]) -> Module
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    if bytes.len() == 0u64 { fail .InvalidArgument }
+    let raw: u64 = 0u64
+    cuda.error.check(cuda.sys.cuModuleLoadData(d, mut raw, bytes))?
+    if raw == 0u64 { fail .NullHandle { what: "CUmodule" } }
+    Module { raw }
+}
+
+/// `cuModuleLoadData` with a fatbin image (same call: the driver detects the image kind).
+pub fn Module.from_fatbin(d: cuda.sys.Driver, bytes: [u8]) -> Module
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    Module.from_cubin(d, bytes)?
+}
+
+/// Fallback preference for `CU_JIT_FALLBACK_STRATEGY` (cuda.h `CUjit_fallback_enum`).
+@derive(Copy, Eq)
+pub enum JitFallback { PreferPtx, PreferBinary }
+
+/// `CU_JIT_FALLBACK_STRATEGY` value.
+pub fn JitFallback.code(f: JitFallback) -> u64 {
+    match f {
+        .PreferPtx => 0u64
+        .PreferBinary => 1u64
+    }
+}
+
+/// Options for `cuModuleLoadDataEx` (cust's `ModuleJitOption` subset).
+@derive(Copy, Eq)
+pub enum ModuleJitOption {
+    MaxRegisters(u32)
+    ThreadsPerBlock(u32)
+    OptLevel(u32)
+    Fallback(JitFallback)
+}
+
+/// `cuModuleLoadDataEx` — PTX text plus JIT options. Option values are passed by value in a
+/// pointer-sized slot, as `cuModuleLoadDataEx` requires (cuda.h `CUjit_option` pairs).
+pub fn Module.from_ptx_with(d: cuda.sys.Driver, ptx: str, options: [ModuleJitOption]) -> Module
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let image: Vec<u8> = cstr_bytes(ptx)
+    let codes: Vec<i32> = Vec.with_capacity(options.len())
+    let values: Vec<u64> = Vec.with_capacity(options.len())
+    for opt in options {
+        match opt {
+            .MaxRegisters(n) => {
+                codes.push(cuda.sys.CU_JIT_MAX_REGISTERS)
+                values.push(n.to_u64())
+            }
+            .ThreadsPerBlock(n) => {
+                codes.push(cuda.sys.CU_JIT_THREADS_PER_BLOCK)
+                values.push(n.to_u64())
+            }
+            .OptLevel(n) => {
+                codes.push(cuda.sys.CU_JIT_OPT_LEVEL)
+                values.push(n.to_u64())
+            }
+            .Fallback(f) => {
+                codes.push(cuda.sys.CU_JIT_FALLBACK_STRATEGY)
+                values.push(f.code())
+            }
+        }
+    }
+    let raw: u64 = 0u64
+    cuda.error.check(cuda.sys.cuModuleLoadDataEx(
+        d,
+        mut raw,
+        image.view_of(),
+        codes.len().to_u32(),
+        codes.view_of(),
+        values.view_of(),
+    ))?
+    if raw == 0u64 { fail .NullHandle { what: "CUmodule" } }
+    Module { raw }
+}
+
+/// `cuModuleGetFunction` — a kernel entry point (copyable handle, valid while the module is loaded).
+pub fn Module.function(d: cuda.sys.Driver, m: Module, name: std.ffi.CStr) -> cuda.function.Function
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let func: u64 = 0u64
+    cuda.error.check(cuda.sys.cuModuleGetFunction(d, mut func, m.raw, name))?
+    if func == 0u64 { fail .NullHandle { what: "CUfunction" } }
+    cuda.function.Function.from_raw(func)
+}
+
+/// A module-level device global (`cuModuleGetGlobal_v2`): device address and byte size.
+@derive(Copy, Eq)
+pub struct Global {
+    pub ptr: u64
+    pub bytes: u64
+}
+
+/// `cuModuleGetGlobal_v2`.
+pub fn Module.global(d: cuda.sys.Driver, m: Module, name: std.ffi.CStr) -> Global
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let dptr: u64 = 0u64
+    let bytes: u64 = 0u64
+    cuda.error.check(cuda.sys.cuModuleGetGlobal_v2(d, mut dptr, mut bytes, m.raw, name))?
+    Global { ptr: dptr, bytes }
+}
+
+/// `cuModuleUnload`. Consumes the module.
+pub fn Module.unload(d: cuda.sys.Driver, move m: Module)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let Module { raw } = move m
+    cuda.error.check(cuda.sys.cuModuleUnload(d, raw))?
+}
