@@ -128,6 +128,19 @@ With the preload, `--gpu-architecture=compute_61` compiles to PTX and `--gpu-arc
 compiles to cubin (2216 bytes for `vadd`); the program log carries a non-fatal warning that
 architectures before `compute/sm_75` are deprecated. 4 live tests in `cuda.nvrtc` cover it.
 
+M4 probes (2026-12-31, `cudart64_12.dll` from the `nvidia-cuda-runtime-cu12` 12.9.79 wheel,
+583,680 bytes, extracted to `%USERPROFILE%\cuda-libs\cudart-12.9\` with 99 headers; 446
+`cuda*` exports): `cudaRuntimeGetVersion` = **12090** (12.9), `cudaDriverGetVersion` = **13000**
+(13.0), `cudaGetDeviceCount` = 1, `cudaGetDevice` = 0, attributes 75/76 (compute capability
+major/minor) = 6 / 1, attribute 16 (SM count) = 10, `cudaMemGetInfo` = 5,449,449,472 free of
+6,442,319,872 bytes. `cudaGetErrorString`: 0 → `"no error"`, 1 → `"invalid argument"`, 21 →
+`"invalid copy direction for memcpy"`. `cudaMalloc` 256 B → 0; `cudaMemcpy` H2D/D2H round-trip;
+`cudaMemset` 4 bytes `0x5a` → `[90, 90, 90, 90, 5, 6, 7, 8]`; bad `cudaMemcpyKind` 99 → **21**
+(`cudaErrorInvalidMemcpyDirection`), `cudaPeekAtLastError` 21 (twice), `cudaGetLastError` 21 then
+peek 0. `cudaStreamCreate` / `cudaMemcpyAsync` / `cudaStreamSynchronize` / `cudaStreamDestroy` → 0;
+`cudaEventCreate` (handle 0 — valid), `cudaEventRecord(e, NULL)`, `cudaEventSynchronize`,
+`cudaEventElapsedTime` → 0.0548 ms, destroy → 0. 4 live tests in `cuda.runtime/runtime_tests.blood`.
+
 ## 3. Toolchain bootstrap (M0) — done 2026-12-31
 
 **Done.** LLVM 23.1.7 was extracted from the official `clang+llvm-23.1.7-x86_64-pc-windows-msvc.tar.zst`

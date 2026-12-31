@@ -1,0 +1,267 @@
+/// M4 live tests: the CUDA Runtime layer over `cudart64_12.dll` (CUDA 12.9 wheel) on the GTX 1060,
+/// plus the interop the milestone asks for — a runtime-allocated buffer is driven by a
+/// driver-layer kernel launch (plain `u64` device pointer).
+namespace cuda.runtime;
+
+priv const SUM_PTX: str = """
+.version 6.1
+.target sm_61
+.address_size 64
+
+.visible .entry sum(
+    .param .u64 sum_param_0,
+    .param .u64 sum_param_1,
+    .param .u64 sum_param_2,
+    .param .u32 sum_param_3
+)
+{
+    .reg .pred %p<2>;
+    .reg .f32 %f<4>;
+    .reg .b32 %r<6>;
+    .reg .b64 %rd<8>;
+
+    ld.param.u64 %rd1, [sum_param_0];
+    ld.param.u64 %rd2, [sum_param_1];
+    ld.param.u64 %rd3, [sum_param_2];
+    ld.param.u32 %r1, [sum_param_3];
+
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.s32 %r5, %r2, %r3, %r4;
+    setp.ge.s32 %p1, %r5, %r1;
+    @%p1 bra done;
+
+    mul.wide.s32 %rd4, %r5, 4;
+    add.s64 %rd5, %rd1, %rd4;
+    add.s64 %rd6, %rd2, %rd4;
+    add.s64 %rd7, %rd3, %rd4;
+    ld.global.f32 %f1, [%rd5];
+    ld.global.f32 %f2, [%rd6];
+    add.f32 %f3, %f1, %f2;
+    st.global.f32 [%rd7], %f3;
+done:
+    ret;
+}
+"""
+
+/// `RuntimeLib.open()` (PATH search), falling back to the CUDA 12.9 runtime wheel extraction
+/// folder on this machine (`%USERPROFILE%\cuda-libs\cudart-12.9\`).
+priv fn open_runtime() -> RuntimeLib needs { WinKernel } fails { RuntimeError } {
+    RuntimeLib.open() catch { _ => {
+        RuntimeLib.open_path(c"C:\cuda-libs\\cudart-12.9\\cudart64_12.dll")?
+    } }
+}
+
+test "M4: runtime version, device queries, telemetry and error strings" {
+    provide { std.Unsafe, cuda.runtime.WinKernel, cuda.runtime.RuntimeCall } {
+        let l = open_runtime() catch { e => { let _ = dbg("SKIP cudart: ${e}"); return } }
+        defer RuntimeLib.close(move l)
+
+        let v = RuntimeLib.version(l)?
+        assert v.major == 12i32 && v.minor == 9i32
+        let dv = RuntimeLib.driver_version(l)?
+        assert dv.major == 13i32 && dv.minor == 0i32
+
+        assert RuntimeLib.device_count(l)? >= 1u32
+        RuntimeLib.set_device(l, 0i32)?
+        assert RuntimeLib.current_device(l)? == 0i32
+        assert RuntimeLib.device_attribute(l, CUDA_DEV_ATTR_COMPUTE_CAPABILITY_MAJOR, 0i32)? == 6i32
+        assert RuntimeLib.device_attribute(l, CUDA_DEV_ATTR_COMPUTE_CAPABILITY_MINOR, 0i32)? == 1i32
+        assert RuntimeLib.device_attribute(l, CUDA_DEV_ATTR_MULTIPROCESSOR_COUNT, 0i32)? == 10i32
+
+        let mi = RuntimeLib.mem_info(l)?
+        assert mi.total_bytes > 0u64 && mi.free_bytes <= mi.total_bytes
+
+        assert RuntimeLib.error_string(l, 0u32) == "no error"
+        assert RuntimeLib.error_string(l, 1u32) == "invalid argument"
+        assert RuntimeLib.error_name(l, 1u32) == "cudaErrorInvalidValue"
+        assert RuntimeLib.error_name(l, CUDA_ERROR_INVALID_MEMCPY_DIRECTION.to_u32())
+            == "cudaErrorInvalidMemcpyDirection"
+
+        RuntimeLib.device_synchronize(l)?
+    }
+}
+
+test "M4: cudaMalloc / cudaMemcpy / cudaMemset / cudaFree round-trip and last-error codes" {
+    provide { std.Unsafe, cuda.runtime.WinKernel, cuda.runtime.RuntimeCall } {
+        let l = open_runtime() catch { e => { let _ = dbg("SKIP cudart: ${e}"); return } }
+        defer RuntimeLib.close(move l)
+
+        let b = RuntimeBuffer.alloc(l, 64u64)?
+        defer RuntimeBuffer.free(l, move b)?
+
+        let src: Vec<u8> = Vec.with_capacity(16u64)
+        for i in 0..16u64 { src.push((i * 11u64 + 1u64).to_u8()) }
+        cuda.runtime.RuntimeBuffer.copy_from_bytes(l, b, 0u64, src.view_of())?
+
+        let got: Vec<u8> = Vec.filled(16u64, 0u8)
+        cuda.runtime.RuntimeBuffer.copy_to_bytes(l, b, 0u64, mut got.items.slice_mut(0u64, 16u64))?
+        for i in 0..16u64 {
+            assert got[i] == src[i]
+        }
+
+        // cudaMemset at an offset: 4 bytes of 0x5a at byte 8
+        cuda.runtime.RuntimeBuffer.fill(l, b, 8u64, 0x5au8, 4u64)?
+        cuda.runtime.RuntimeBuffer.copy_to_bytes(l, b, 0u64, mut got.items.slice_mut(0u64, 16u64))?
+        for i in 0..16u64 {
+            if i >= 8u64 && i < 12u64 {
+                assert got[i] == 0x5au8
+            } else {
+                assert got[i] == src[i]
+            }
+        }
+
+        // device-to-device copy of the first 8 bytes into bytes 32..40
+        cuda.runtime.RuntimeBuffer.copy_from_device(l, b, 32u64, b, 0u64, 8u64)?
+        let tail: Vec<u8> = Vec.filled(8u64, 0u8)
+        cuda.runtime.RuntimeBuffer.copy_to_bytes(l, b, 32u64, mut tail.items.slice_mut(0u64, 8u64))?
+        for i in 0..8u64 {
+            assert tail[i] == src[i]
+        }
+
+        // out-of-range copies are rejected before they reach the driver
+        let too_far: Result<(), RuntimeError> =
+            try cuda.runtime.RuntimeBuffer.copy_to_bytes(l, b, 60u64, mut got.items.slice_mut(0u64, 16u64))
+        match too_far {
+            .Ok(_) => assert false,
+            .Err(e) => match e {
+                .Status { code } => assert code == 1u32,
+                _ => assert false,
+            },
+        }
+
+        // a bad direction reaches the driver: 21, recorded by cudaPeekAtLastError / cudaGetLastError
+        let rc = RuntimeLib.memcpy_raw(l, b.raw(), b.raw(), 4u64, 99i32)
+        assert rc == CUDA_ERROR_INVALID_MEMCPY_DIRECTION
+        assert RuntimeLib.peek_last_error(l) == 21u32
+        assert RuntimeLib.peek_last_error(l) == 21u32
+        assert RuntimeLib.last_error(l) == 21u32
+        assert RuntimeLib.peek_last_error(l) == 0u32
+
+        RuntimeLib.device_synchronize(l)?
+    }
+}
+
+test "M4: runtime streams and events — async copy, event timing, sync" {
+    provide { std.Unsafe, cuda.runtime.WinKernel, cuda.runtime.RuntimeCall } {
+        let l = open_runtime() catch { e => { let _ = dbg("SKIP cudart: ${e}"); return } }
+        defer RuntimeLib.close(move l)
+
+        let s = RuntimeStream.create(l)?
+        defer RuntimeStream.destroy(l, move s)?
+        let b = RuntimeBuffer.alloc(l, 256u64)?
+        defer RuntimeBuffer.free(l, move b)?
+
+        let src: Vec<u8> = Vec.with_capacity(64u64)
+        for i in 0..64u64 { src.push((i * 3u64 + 7u64).to_u8()) }
+
+        let start = RuntimeEvent.create(l)?
+        defer RuntimeEvent.destroy(l, move start)?
+        let stop = RuntimeEvent.create(l)?
+        defer RuntimeEvent.destroy(l, move stop)?
+
+        cuda.runtime.RuntimeEvent.record_on(l, start, s)?
+        cuda.runtime.RuntimeBuffer.copy_from_bytes_async(l, b, 0u64, src.view_of(), s)?
+        cuda.runtime.RuntimeEvent.record_on(l, stop, s)?
+        cuda.runtime.RuntimeEvent.synchronize(l, stop)?
+        cuda.runtime.RuntimeStream.synchronize(l, s)?
+
+        let ms = cuda.runtime.RuntimeEvent.elapsed_ms(l, start, stop)?
+        assert ms >= 0.0f32
+
+        let got: Vec<u8> = Vec.filled(64u64, 0u8)
+        cuda.runtime.RuntimeBuffer.copy_to_bytes(l, b, 0u64, mut got.items.slice_mut(0u64, 64u64))?
+        for i in 0..64u64 {
+            assert got[i] == src[i]
+        }
+
+        // async memset then a default-stream event record/sync
+        cuda.runtime.RuntimeBuffer.fill_async(l, b, 0u64, 0x33u8, 32u64, s)?
+        cuda.runtime.RuntimeStream.synchronize(l, s)?
+        cuda.runtime.RuntimeEvent.record(l, start)?
+        cuda.runtime.RuntimeEvent.synchronize(l, start)?
+        cuda.runtime.RuntimeBuffer.copy_to_bytes(l, b, 0u64, mut got.items.slice_mut(0u64, 32u64))?
+        for i in 0..32u64 {
+            assert got[i] == 0x33u8
+        }
+        assert got[32] == src[32]
+    }
+}
+
+test "M4: a runtime-allocated buffer drives a driver-layer sum kernel (interop via u64 pointer)" {
+    provide { std.Unsafe, cuda.runtime.WinKernel, cuda.runtime.RuntimeCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let l = open_runtime() catch { e => { let _ = dbg("SKIP cudart: ${e}"); return } }
+        defer RuntimeLib.close(move l)
+
+        let d = cuda.sys.Driver.open() catch { e => { let _ = dbg("SKIP cuda: ${e}"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let n: u64 = 128u64
+        let nbytes: u64 = n * 4u64
+        let xs: Vec<f32> = Vec.with_capacity(n)
+        let ys: Vec<f32> = Vec.with_capacity(n)
+        for i in 0..n {
+            xs.push((i % 19u64).to_f32())
+            ys.push(((i * 5u64) % 7u64).to_f32())
+        }
+
+        let bx = RuntimeBuffer.alloc(l, nbytes)?
+        defer RuntimeBuffer.free(l, move bx)?
+        let by = RuntimeBuffer.alloc(l, nbytes)?
+        defer RuntimeBuffer.free(l, move by)?
+        let bo = RuntimeBuffer.alloc(l, nbytes)?
+        defer RuntimeBuffer.free(l, move bo)?
+
+        // host f32 slices as bytes: reinterpret through a byte copy
+        let xsb: Vec<u8> = Vec.with_capacity(nbytes)
+        let ysb: Vec<u8> = Vec.with_capacity(nbytes)
+        let xv = xs.view_of()
+        let yv = ys.view_of()
+        // little-endian f32 → 4 bytes (same layout the driver reads)
+        for i in 0..n {
+            let xb: u32 = xv[i].to_bits()
+            let yb: u32 = yv[i].to_bits()
+            for k in 0..4u64 {
+                let sh: u32 = (k * 8u64).to_u32()
+                xsb.push(((xb >> sh) & 0xffu32).to_u8())
+                ysb.push(((yb >> sh) & 0xffu32).to_u8())
+            }
+        }
+        cuda.runtime.RuntimeBuffer.copy_from_bytes(l, bx, 0u64, xsb.view_of())?
+        cuda.runtime.RuntimeBuffer.copy_from_bytes(l, by, 0u64, ysb.view_of())?
+        cuda.runtime.RuntimeBuffer.fill(l, bo, 0u64, 0u8, nbytes)?
+
+        let m = cuda.module.Module.from_ptx(d, SUM_PTX)?
+        defer cuda.module.Module.unload(d, move m)?
+        let f = cuda.module.Module.function(d, m, c"sum")?
+
+        let params = cuda.function.KernelParams.new(d)?
+        defer cuda.function.KernelParams.close(d, move params)?
+        cuda.function.KernelParams.push_u64(mut params, RuntimeBuffer.raw(bx))?
+        cuda.function.KernelParams.push_u64(mut params, RuntimeBuffer.raw(by))?
+        cuda.function.KernelParams.push_u64(mut params, RuntimeBuffer.raw(bo))?
+        cuda.function.KernelParams.push_u32(mut params, n.to_u32())?
+
+        cuda.function.Function.launch(d, f, cuda.function.Grid.x(1u32), cuda.function.Block.x(128u32),
+            0u32, .None, params)?
+        cuda.context.Context.synchronize(d)?
+        RuntimeLib.device_synchronize(l)?
+
+        let ob: Vec<u8> = Vec.filled(nbytes, 0u8)
+        cuda.runtime.RuntimeBuffer.copy_to_bytes(l, bo, 0u64, mut ob.items.slice_mut(0u64, nbytes))?
+        for i in 0..n {
+            let off = i * 4u64
+            let bits: u32 = ob[off].to_u32() | (ob[off + 1u64].to_u32() << 8u32)
+                | (ob[off + 2u64].to_u32() << 16u32) | (ob[off + 3u64].to_u32() << 24u32)
+            let got: f32 = std.f32.from_bits(bits)
+            assert got == xs[i] + ys[i]
+        }
+    }
+}

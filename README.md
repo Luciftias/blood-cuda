@@ -5,8 +5,8 @@ A from-scratch rewrite of the [rust-cuda](https://github.com/Rust-GPU/rust-cuda)
 PTX/NVRTC/NVVM tooling and OptiX host bindings — with **no C sources, no bindgen and no CUDA
 Toolkit required to build**.
 
-> **Status: MVP complete + M2 part 1–4 — M0 ✅ M1 core ✅ M3 ✅ M2a ◐ (2026-12-31).** Three packages,
-> ≈7,300 lines of Blood, **42 live tests green on the GTX 1060**, `blood check` clean, `blood lint`
+> **Status: M0 ✅ M1 core ✅ M2 ✅ M3 ✅ M4 ✅ (2026-12-31).** Four packages,
+> ≈8,100 lines of Blood, **46 live tests green on the GTX 1060**, `blood check` clean, `blood lint`
 > 0 findings:
 > - `cuda/` — driver loader, generated `@indirect` symbol table (131 symbols / 155 ops), error/`CuResult` mapping, device,
 >   context + primary context (+ legacy `cuCtxCreate_v2`), module, function launch (`KernelParams`
@@ -16,12 +16,15 @@ Toolkit required to build**.
 >   **CUDA Graphs, CUDA arrays, texture/surface objects (host- and kernel-side: `tex.1d` / `sust` /
 >   `suld` fixtures), VMM (`cuMemCreate` / shareable handles / `cuMemMap`), external memory and
 >   external semaphores**;
+> - `cuda.runtime/` — CUDA Runtime API over `cudart64_12.dll`: `RuntimeLib` (26 exports), checked
+>   errors (`RuntimeError`), device queries, `RuntimeBuffer` (malloc/memcpy/memset, sync + async),
+>   streams, events — a runtime buffer drives a driver `sum` kernel (`runtime_tests.blood`);
 > - `cuda.ptx/` — pure-Blood PTX lexer + keyword tables (port of rust-cuda's `ptx` crate);
 > - `cuda.nvrtc/` — NVRTC 12.9 wrapper: compile CUDA C to PTX/cubin at run time and launch it
 >   through `cuda` (`vadd` kernel end-to-end on the GTX 1060).
 >
-> Next: M4 `cuda.runtime` (over `cudart64_12.dll`) → M5 cuBLAS → …. See
-> [docs/milestones.md](docs/milestones.md) (as-built notes for M1, M3 and M2 parts 1–4) and
+> Next: M5 `cuda.blas` (cuBLAS over `cublas64_12.dll`) → …. See
+> [docs/milestones.md](docs/milestones.md) (as-built notes for M1, M3, M2 and M4) and
 > [docs/api-surface.md](docs/api-surface.md).
 
 ## What this is (and is not)

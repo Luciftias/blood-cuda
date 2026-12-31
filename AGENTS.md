@@ -5,11 +5,12 @@ Repo guide for anyone (human or agent) making changes here. Read the docs before
 ## What this is
 
 Blood-language rewrite of the rust-cuda ecosystem: a user-mode CUDA driver API wrapper (`cuda`)
-plus runtime, cuBLAS, cuDNN, PTX/NVRTC/NVVM/nvPTXCompiler and OptiX host bindings. **MVP ✅ +
-M2 part 1–4 ◐ (2026-12-31): `cuda` + `cuda.ptx` + `cuda.nvrtc` ≈7,300 lines, 42 live tests green on
-the GTX 1060 (cuda 23, cuda.ptx 15, cuda.nvrtc 4), `blood check` clean, `blood lint` 0 findings.
-Next: M4 `cuda.runtime` (cudart64_12.dll).** Current plan:
-`docs/milestones.md`; as-built deltas: `docs/milestones.md` § M1/M3/M2 as-built notes.
+plus runtime, cuBLAS, cuDNN, PTX/NVRTC/NVVM/nvPTXCompiler and OptiX host bindings. **M0 ✅ M1 core
+✅ M2 ✅ M3 ✅ M4 ✅ (2026-12-31): `cuda` + `cuda.runtime` + `cuda.ptx` + `cuda.nvrtc` — 4 packages,
+≈8,100 lines, 46 live tests green on the GTX 1060 (cuda 23, cuda.ptx 15, cuda.nvrtc 4,
+cuda.runtime 4), `blood check` clean, `blood lint` 0 findings. Next: M5 `cuda.blas`
+(cublas64_12.dll).** Current plan:
+`docs/milestones.md`; as-built deltas: `docs/milestones.md` § M1/M3/M2/M4 as-built notes.
 
 ## Read first
 

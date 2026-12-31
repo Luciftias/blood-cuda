@@ -14,7 +14,7 @@ package; other workspace members appear when their milestone starts.
 | M1 | `cuda` core driver API (cust core) | ☑ core done 2026-12-31 (see as-built notes) |
 | M3 | `cuda.ptx` + `cuda.nvrtc` + kernel fixtures *(part of the MVP)* | ☑ done 2026-12-31 — **MVP complete** |
 | M2 | `cuda` remaining driver surface (legacy ctx, graph, texture, surface, array, external) | ✅ part 1–4 done 2026-12-31 — graphs, arrays, texture/surface (host + kernel side), legacy ctx, stream attributes + write/wait value32, VMM + external memory, `Stream.add_callback` (real `@c_fn`), `Stream.batch_mem_op`, external semaphores (import only: 999/1); open: 64-bit batch entries (driver 801), `cuMemGetHandleForAddressRange`, live external-semaphore round-trip |
-| M4 | `cuda.runtime` (cudart 12.9) | ☐ |
+| M4 | `cuda.runtime` (cudart 12.9) | ✅ 2026-12-31 — `RuntimeLib` (26 exports), checked errors, device queries, `RuntimeBuffer` (malloc/memcpy/memset/async), streams, events; runtime buffer drives a driver `sum` kernel |
 | M5 | `cuda.blas` (blastoff, cuBLAS 12.9) | ☐ |
 | M6 | `cuda.fft` *(optional)* | ☐ |
 | M7 | `cuda.cudnn` (7a–7g) — constrained by the Pascal/cuDNN gap | ☐ |
@@ -341,6 +341,46 @@ Tests: 5 new (`cuda/m2_tests.blood`) → cuda 15, workspace 34.
 - Thin checked layer with `RuntimeError { code: u32 }` and `fails` signatures.
 - **Exit:** `cudaMalloc`/`cudaMemcpy`/`cudaFree` round-trip live; a runtime-allocated buffer is used
   by a driver-layer kernel launch (interop via the plain `u64` device pointer).
+
+### M4 as-built notes (2026-12-31)
+
+Done: new package `cuda.runtime/` (`package.blood`, `sys.blood`, `runtime.blood`,
+`runtime_tests.blood`) — `RuntimeLib` (linear, 26 `@indirect` exports resolved eagerly through
+`LoadLibraryExA` + `GetProcAddress`, `open()` / `open_path(dll)` / `close`), `RuntimeError`
+(`LibUnavailable | MissingSymbol | Status { code }`), `Version`, `MemInfo`, `RuntimeBuffer`
+(linear: `alloc`, `free`, `copy_from_bytes`, `copy_to_bytes`, `copy_from_device`, `fill`,
+`copy_from_bytes_async`, `copy_to_bytes_async`, `fill_async`, `raw`, `bytes`), `RuntimeStream`
+(`create`, `destroy`, `synchronize`, `raw`), `RuntimeEvent` (`create`, `destroy`, `record`,
+`record_on`, `synchronize`, `elapsed_ms`), plus `RuntimeLib` queries (`version`,
+`driver_version`, `error_string`, `error_name`, `device_count`, `set_device`,
+`current_device`, `device_attribute`, `device_synchronize`, `peek_last_error`, `last_error`,
+`mem_info`, `memcpy_raw`). Workspace gained the `cuda.runtime` member; tests: 4
+(`cuda.runtime.M4: …`) → runtime 4, workspace 46.
+
+- **DLL**: `cudart64_12.dll` (583,680 bytes) extracted from the `nvidia-cuda-runtime-cu12`
+  12.9.79 wheel into `%USERPROFILE%\cuda-libs\cudart-12.9\` with its 99 headers
+  (`cuda_runtime.h`, `cuda_runtime_api.h`, `driver_types.h`, `vector_types.h` copied into
+  `reference/cuda-12/include/` for the ABI transcription). The DLL exports 446 `cuda*` symbols;
+  the package resolves 26 of them. `cuda_runtime_api.h` notes that the CUDA 12.9 runtime speaks
+  CUDA 12.9 (`cudaRuntimeGetVersion` = 12090) while the driver reports 13.0 (13000).
+- **Live**: version `12.9` / driver `13.0`; 1 device, CC 6.1 (attributes 75/76 = 6/1), 10 SMs,
+  `cudaMemGetInfo` ≈ 5.4 GB free of 6.4 GB; `error_string(0)` = `"no error"`, `(1)` =
+  `"invalid argument"`, `error_name(1)` = `"cudaErrorInvalidValue"`.
+  `cudaMalloc` → `cudaMemcpy` H2D → D2H round-trip byte-exact; `cudaMemset` at offset 8 (4 bytes
+  of `0x5a`); D2D copy of 8 bytes to offset 32; a bad direction (`kind = 99`) answers 21
+  (`cudaErrorInvalidMemcpyDirection`) and `peek_last_error` reports 21 twice, `last_error` 21
+  then clears to 0; out-of-range copy wrappers fail before the driver with `Status { code: 1 }`.
+  Streams/events: `cudaStreamCreate` → async H2D → `cudaEventRecord` on the stream →
+  `cudaEventSynchronize` → `cudaEventElapsedTime` ≥ 0 (≈ 0.05 ms in the ctypes probe) → readback
+  exact; async memset + default-stream event record/sync.
+- **Interop (M4 exit)**: a 128-element f32 `sum` kernel (the `cuda/fixtures/sum_sm61.ptx` text)
+  is launched through the `cuda` driver layer with `KernelParams.push_u64(RuntimeBuffer.raw(b))`
+  for the three runtime-allocated buffers; host f32 values are packed through `.to_bits()` and
+  unpacked with `std.f32.from_bits`; every element equals `x[i] + y[i]` exactly.
+- **Blood notes**: `x.to_bits()` (f32 → u32) and `std.f32.from_bits(u32)` exist in std; a shift
+  amount must be `u32` (`u32 >> u64` is refused); function "methods" only resolve when the
+  receiver is the *first* parameter, so `RuntimeBuffer.copy_to_bytes(l, b, …)` must be called
+  qualified (the `RuntimeLib` is first, as everywhere in this repo).
 
 ## M5 — `cuda.blas` (from `blastoff`)
 

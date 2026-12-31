@@ -1,0 +1,22 @@
+/// `cuda.runtime`: CUDA Runtime API bindings in Blood. Loads `cudart64_12.dll` (CUDA 12.9 — the
+/// line that still targets `sm_61`) at run time; nothing is linked at build time.
+///
+/// Trust boundary: loading `cudart64_12.dll` runs trusted native code with the host process
+/// privileges. Device pointers are plain `u64` and are only as good as the caller keeps them.
+///
+/// Tests pair it with the `cuda` driver package (see `runtime_tests.blood`): a runtime-allocated
+/// buffer is passed to a driver-layer kernel launch as a plain `u64` device address.
+Package {
+    name: "cuda.runtime"
+    caps: []
+    test_caps: [.Stdio]
+    test_deps: [Dep { name: "cuda", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: [
+            "@indirect",
+            "LoadLibraryExA",
+            "GetProcAddress",
+            "FreeLibrary",
+        ]
+    }
+}

@@ -1,0 +1,193 @@
+/// Loader, `RuntimeLib` handle and the `@indirect` CUDA Runtime symbol table (prototypes from
+/// `reference/cuda-12/include/cuda_runtime_api.h`, CUDA 12.9 / `cudart64_12.dll` from the
+/// `nvidia-cuda-runtime-cu12` 12.9.79 wheel).
+namespace cuda.runtime;
+
+/// Errors from the runtime layer: loader boundary errors plus `cudaError_t` codes.
+@derive(Eq, Show)
+pub enum RuntimeError {
+    LibUnavailable
+    MissingSymbol { name: str }
+    Status { code: u32 }
+}
+
+/// kernel32 loader calls (exact names in `package.blood` `ffi.symbols`).
+pub extern service WinKernel {
+    pub fn load_library_ex_a(name: std.ffi.CStr, reserved: u64, flags: u32) -> u64 = "LoadLibraryExA";
+    pub fn get_proc_address(hmod: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress";
+    pub fn free_library(hmod: u64) -> i32 = "FreeLibrary";
+}
+
+/// `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`.
+pub const LOAD_SEARCH_DEFAULT_DIRS: u32 = 0x1000u32;
+/// `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` for a pinned absolute path.
+pub const LOAD_SEARCH_DLL_DIR: u32 = 0x1100u32;
+
+// ---- cudaError_t codes (driver_types.h, cudaError enum) ----
+pub const CUDA_SUCCESS: i32 = 0i32;
+pub const CUDA_ERROR_INVALID_VALUE: i32 = 1i32;
+pub const CUDA_ERROR_MEMORY_ALLOCATION: i32 = 2i32;
+pub const CUDA_ERROR_INVALID_DEVICE_POINTER: i32 = 17i32;
+pub const CUDA_ERROR_INVALID_MEMCPY_DIRECTION: i32 = 21i32;
+pub const CUDA_ERROR_INSUFFICIENT_DRIVER: i32 = 35i32;
+pub const CUDA_ERROR_NO_DEVICE: i32 = 100i32;
+pub const CUDA_ERROR_INVALID_DEVICE: i32 = 101i32;
+pub const CUDA_ERROR_NOT_READY: i32 = 600i32;
+pub const CUDA_ERROR_UNKNOWN: i32 = 999i32;
+
+// ---- cudaMemcpyKind ----
+pub const MEMCPY_HOST_TO_HOST: i32 = 0i32;
+pub const MEMCPY_HOST_TO_DEVICE: i32 = 1i32;
+pub const MEMCPY_DEVICE_TO_HOST: i32 = 2i32;
+pub const MEMCPY_DEVICE_TO_DEVICE: i32 = 3i32;
+pub const MEMCPY_DEFAULT: i32 = 4i32;
+
+// ---- cudaDeviceAttr (subset) ----
+pub const CUDA_DEV_ATTR_MAX_THREADS_PER_BLOCK: i32 = 1i32;
+pub const CUDA_DEV_ATTR_MULTIPROCESSOR_COUNT: i32 = 16i32;
+pub const CUDA_DEV_ATTR_COMPUTE_CAPABILITY_MAJOR: i32 = 75i32;
+pub const CUDA_DEV_ATTR_COMPUTE_CAPABILITY_MINOR: i32 = 76i32;
+
+/// Capability authorizing indirect calls into the CUDA Runtime (sealed to this namespace).
+pub shareable extern service RuntimeCall {
+    @indirect priv fn cudaRuntimeGetVersion(fp: u64, mut version: i32) -> i32;
+    @indirect priv fn cudaDriverGetVersion(fp: u64, mut version: i32) -> i32;
+    @indirect priv fn cudaGetErrorString(fp: u64, code: i32) -> u64;
+    @indirect priv fn cudaGetErrorName(fp: u64, code: i32) -> u64;
+    @indirect priv fn cudaGetLastError(fp: u64) -> i32;
+    @indirect priv fn cudaPeekAtLastError(fp: u64) -> i32;
+    @indirect priv fn cudaGetDeviceCount(fp: u64, mut count: i32) -> i32;
+    @indirect priv fn cudaSetDevice(fp: u64, device: i32) -> i32;
+    @indirect priv fn cudaGetDevice(fp: u64, mut device: i32) -> i32;
+    @indirect priv fn cudaDeviceGetAttribute(fp: u64, mut value: i32, attr: i32, device: i32) -> i32;
+    @indirect priv fn cudaDeviceSynchronize(fp: u64) -> i32;
+    @indirect priv fn cudaMemGetInfo(fp: u64, mut free_bytes: u64, mut total_bytes: u64) -> i32;
+    @indirect priv fn cudaMalloc(fp: u64, mut dev_ptr: u64, size: u64) -> i32;
+    @indirect priv fn cudaFree(fp: u64, dev_ptr: u64) -> i32;
+    @indirect priv fn cudaMemcpyRaw(fp: u64, dst: u64, src: u64, count: u64, kind: i32) -> i32;
+    @indirect priv fn cudaMemcpyFromHost(fp: u64, dst: u64, @ptr src: [u8], count: u64, kind: i32) -> i32;
+    @indirect priv fn cudaMemcpyToHost(fp: u64, @ptr mut dst: [u8], src: u64, count: u64, kind: i32) -> i32;
+    @indirect priv fn cudaMemcpyAsyncRaw(fp: u64, dst: u64, src: u64, count: u64, kind: i32, stream: u64) -> i32;
+    @indirect priv fn cudaMemcpyAsyncFromHost(fp: u64, dst: u64, @ptr src: [u8], count: u64, kind: i32,
+        stream: u64) -> i32;
+    @indirect priv fn cudaMemcpyAsyncToHost(fp: u64, @ptr mut dst: [u8], src: u64, count: u64, kind: i32,
+        stream: u64) -> i32;
+    @indirect priv fn cudaMemset(fp: u64, dev_ptr: u64, value: i32, count: u64) -> i32;
+    @indirect priv fn cudaMemsetAsync(fp: u64, dev_ptr: u64, value: i32, count: u64, stream: u64) -> i32;
+    @indirect priv fn cudaStreamCreate(fp: u64, mut stream: u64) -> i32;
+    @indirect priv fn cudaStreamDestroy(fp: u64, stream: u64) -> i32;
+    @indirect priv fn cudaStreamSynchronize(fp: u64, stream: u64) -> i32;
+    @indirect priv fn cudaEventCreate(fp: u64, mut event: u64) -> i32;
+    @indirect priv fn cudaEventDestroy(fp: u64, event: u64) -> i32;
+    @indirect priv fn cudaEventRecord(fp: u64, event: u64, stream: u64) -> i32;
+    @indirect priv fn cudaEventSynchronize(fp: u64, event: u64) -> i32;
+    @indirect priv fn cudaEventElapsedTime(fp: u64, mut ms: f32, start: u64, end: u64) -> i32;
+}
+
+/// Resolved CUDA Runtime exports.
+pub struct RuntimeSymbols {
+    priv cudaRuntimeGetVersion: u64
+    priv cudaDriverGetVersion: u64
+    priv cudaGetErrorString: u64
+    priv cudaGetErrorName: u64
+    priv cudaGetLastError: u64
+    priv cudaPeekAtLastError: u64
+    priv cudaGetDeviceCount: u64
+    priv cudaSetDevice: u64
+    priv cudaGetDevice: u64
+    priv cudaDeviceGetAttribute: u64
+    priv cudaDeviceSynchronize: u64
+    priv cudaMemGetInfo: u64
+    priv cudaMalloc: u64
+    priv cudaFree: u64
+    priv cudaMemcpy: u64
+    priv cudaMemcpyAsync: u64
+    priv cudaMemset: u64
+    priv cudaMemsetAsync: u64
+    priv cudaStreamCreate: u64
+    priv cudaStreamDestroy: u64
+    priv cudaStreamSynchronize: u64
+    priv cudaEventCreate: u64
+    priv cudaEventDestroy: u64
+    priv cudaEventRecord: u64
+    priv cudaEventSynchronize: u64
+    priv cudaEventElapsedTime: u64
+}
+
+/// Handle to the loaded `cudart64_12.dll` plus its symbol table. Linear:
+/// `RuntimeLib.close(move l)`.
+pub linear struct RuntimeLib {
+    priv hmod: u64
+    priv syms: RuntimeSymbols
+}
+
+priv fn require_sym(hmod: u64, c_name: std.ffi.CStr, name: str) -> u64 needs { WinKernel } fails { RuntimeError } {
+    let fp = WinKernel.get_proc_address(hmod, c_name)
+    if fp == 0u64 {
+        let _ = WinKernel.free_library(hmod)
+        fail .MissingSymbol { name: name.clone() }
+    }
+    fp
+}
+
+priv fn resolve_symbols(hmod: u64) -> RuntimeSymbols needs { WinKernel } fails { RuntimeError } {
+    RuntimeSymbols {
+        cudaRuntimeGetVersion: require_sym(hmod, c"cudaRuntimeGetVersion", "cudaRuntimeGetVersion")?
+        cudaDriverGetVersion: require_sym(hmod, c"cudaDriverGetVersion", "cudaDriverGetVersion")?
+        cudaGetErrorString: require_sym(hmod, c"cudaGetErrorString", "cudaGetErrorString")?
+        cudaGetErrorName: require_sym(hmod, c"cudaGetErrorName", "cudaGetErrorName")?
+        cudaGetLastError: require_sym(hmod, c"cudaGetLastError", "cudaGetLastError")?
+        cudaPeekAtLastError: require_sym(hmod, c"cudaPeekAtLastError", "cudaPeekAtLastError")?
+        cudaGetDeviceCount: require_sym(hmod, c"cudaGetDeviceCount", "cudaGetDeviceCount")?
+        cudaSetDevice: require_sym(hmod, c"cudaSetDevice", "cudaSetDevice")?
+        cudaGetDevice: require_sym(hmod, c"cudaGetDevice", "cudaGetDevice")?
+        cudaDeviceGetAttribute: require_sym(hmod, c"cudaDeviceGetAttribute", "cudaDeviceGetAttribute")?
+        cudaDeviceSynchronize: require_sym(hmod, c"cudaDeviceSynchronize", "cudaDeviceSynchronize")?
+        cudaMemGetInfo: require_sym(hmod, c"cudaMemGetInfo", "cudaMemGetInfo")?
+        cudaMalloc: require_sym(hmod, c"cudaMalloc", "cudaMalloc")?
+        cudaFree: require_sym(hmod, c"cudaFree", "cudaFree")?
+        cudaMemcpy: require_sym(hmod, c"cudaMemcpy", "cudaMemcpy")?
+        cudaMemcpyAsync: require_sym(hmod, c"cudaMemcpyAsync", "cudaMemcpyAsync")?
+        cudaMemset: require_sym(hmod, c"cudaMemset", "cudaMemset")?
+        cudaMemsetAsync: require_sym(hmod, c"cudaMemsetAsync", "cudaMemsetAsync")?
+        cudaStreamCreate: require_sym(hmod, c"cudaStreamCreate", "cudaStreamCreate")?
+        cudaStreamDestroy: require_sym(hmod, c"cudaStreamDestroy", "cudaStreamDestroy")?
+        cudaStreamSynchronize: require_sym(hmod, c"cudaStreamSynchronize", "cudaStreamSynchronize")?
+        cudaEventCreate: require_sym(hmod, c"cudaEventCreate", "cudaEventCreate")?
+        cudaEventDestroy: require_sym(hmod, c"cudaEventDestroy", "cudaEventDestroy")?
+        cudaEventRecord: require_sym(hmod, c"cudaEventRecord", "cudaEventRecord")?
+        cudaEventSynchronize: require_sym(hmod, c"cudaEventSynchronize", "cudaEventSynchronize")?
+        cudaEventElapsedTime: require_sym(hmod, c"cudaEventElapsedTime", "cudaEventElapsedTime")?
+    }
+}
+
+/// Loads `cudart64_12.dll` from the default search path (`System32`, app dir, PATH). Usually the
+/// DLL sits in the CUDA 12.9 wheel folder — use `open_path` for that.
+pub fn RuntimeLib.open() -> RuntimeLib needs { WinKernel } fails { RuntimeError } {
+    RuntimeLib.open_named(c"cudart64_12.dll", LOAD_SEARCH_DEFAULT_DIRS)?
+}
+
+/// Loads `cudart64_12.dll` from an explicit absolute path.
+pub fn RuntimeLib.open_path(dll: std.ffi.CStr) -> RuntimeLib needs { WinKernel } fails { RuntimeError } {
+    let hmod = WinKernel.load_library_ex_a(dll, 0u64, LOAD_SEARCH_DLL_DIR)
+    if hmod == 0u64 { fail .LibUnavailable }
+    let syms = resolve_symbols(hmod) catch { e => {
+        let _ = WinKernel.free_library(hmod)
+        fail e
+    } }
+    RuntimeLib { hmod, syms }
+}
+
+priv fn RuntimeLib.open_named(name: std.ffi.CStr, flags: u32) -> RuntimeLib needs { WinKernel } fails { RuntimeError } {
+    let hmod = WinKernel.load_library_ex_a(name, 0u64, flags)
+    if hmod == 0u64 { fail .LibUnavailable }
+    let syms = resolve_symbols(hmod)?
+    RuntimeLib { hmod, syms }
+}
+
+/// `FreeLibrary`. Consumes the handle.
+pub fn RuntimeLib.close(move l: RuntimeLib) needs { WinKernel } {
+    let RuntimeLib { hmod, syms } = move l
+    let _ = syms
+    let _ = WinKernel.free_library(hmod)
+}

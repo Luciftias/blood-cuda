@@ -1,0 +1,303 @@
+/// CUDA Runtime API high-level layer: device queries, checked errors, `cudaMalloc` /
+/// `cudaMemcpy` / `cudaMemset`, streams and events over `cudart64_12.dll`.
+///
+/// Device memory (`RuntimeBuffer`) is a plain `u64` allocation; pass `RuntimeBuffer.raw(b)` to a
+/// `cuda` driver-layer `KernelParams.push_u64` / `cuda.memory.DevicePtr.from_raw` to run a driver
+/// kernel over it (see `runtime_tests.blood`).
+namespace cuda.runtime;
+
+/// `cudaRuntimeGetVersion` / `cudaDriverGetVersion`: `12090` = 12.9, `13000` = 13.0.
+@derive(Copy, Eq)
+pub struct Version {
+    pub major: i32
+    pub minor: i32
+}
+
+/// `cudaMemGetInfo`.
+@derive(Copy, Eq)
+pub struct MemInfo {
+    pub free_bytes: u64
+    pub total_bytes: u64
+}
+
+/// `cudaError_t` → `RuntimeError.Status`.
+priv fn check(rc: i32) fails { RuntimeError } {
+    if rc != 0i32 { fail .Status { code: rc.to_u32() } }
+}
+
+/// Reads a NUL-terminated C string (capped at 4096 bytes) into an owned `str`.
+priv fn read_cstr(addr: u64) -> str needs { std.Unsafe } {
+    let out: Vec<u8> = Vec.with_capacity(64)
+    if addr != 0u64 {
+        let p = std.ffi.Ptr<u8>.from_raw(addr)
+        let i: u64 = 0
+        while i < 4096u64 {
+            let b: u8 = p.add(i).read()
+            if b == 0u8 { break }
+            out.push(b)
+            i += 1u64
+        }
+    }
+    std.text.from_utf8_slice(out.view_of()) ?? ""
+}
+
+priv fn decode_version(v: i32) -> Version {
+    Version { major: v / 1000i32, minor: (v % 1000i32) / 10i32 }
+}
+
+/// `cudaRuntimeGetVersion` — the runtime DLL's version (12.9 → `12.9`).
+pub fn RuntimeLib.version(l: RuntimeLib) -> Version needs { RuntimeCall } fails { RuntimeError } {
+    let v: i32 = 0i32
+    check(RuntimeCall.cudaRuntimeGetVersion(l.syms.cudaRuntimeGetVersion, mut v))?
+    decode_version(v)
+}
+
+/// `cudaDriverGetVersion` — the driver's maximum CUDA version (13.0 → `13.0`).
+pub fn RuntimeLib.driver_version(l: RuntimeLib) -> Version needs { RuntimeCall } fails { RuntimeError } {
+    let v: i32 = 0i32
+    check(RuntimeCall.cudaDriverGetVersion(l.syms.cudaDriverGetVersion, mut v))?
+    decode_version(v)
+}
+
+/// `cudaGetErrorString` — e.g. `0` → `"no error"`, `1` → `"invalid argument"`.
+pub fn RuntimeLib.error_string(l: RuntimeLib, code: u32) -> str needs { std.Unsafe, RuntimeCall } {
+    let p = RuntimeCall.cudaGetErrorString(l.syms.cudaGetErrorString, code.to_i32())
+    read_cstr(p)
+}
+
+/// `cudaGetErrorName` — e.g. `1` → `"cudaErrorInvalidValue"`.
+pub fn RuntimeLib.error_name(l: RuntimeLib, code: u32) -> str needs { std.Unsafe, RuntimeCall } {
+    let p = RuntimeCall.cudaGetErrorName(l.syms.cudaGetErrorName, code.to_i32())
+    read_cstr(p)
+}
+
+/// `cudaGetDeviceCount`.
+pub fn RuntimeLib.device_count(l: RuntimeLib) -> u32 needs { RuntimeCall } fails { RuntimeError } {
+    let count: i32 = 0i32
+    check(RuntimeCall.cudaGetDeviceCount(l.syms.cudaGetDeviceCount, mut count))?
+    count.to_u32()
+}
+
+/// `cudaSetDevice`.
+pub fn RuntimeLib.set_device(l: RuntimeLib, ordinal: i32) needs { RuntimeCall } fails { RuntimeError } {
+    check(RuntimeCall.cudaSetDevice(l.syms.cudaSetDevice, ordinal))?
+}
+
+/// `cudaGetDevice` — the current device ordinal.
+pub fn RuntimeLib.current_device(l: RuntimeLib) -> i32 needs { RuntimeCall } fails { RuntimeError } {
+    let dev: i32 = 0i32
+    check(RuntimeCall.cudaGetDevice(l.syms.cudaGetDevice, mut dev))?
+    dev
+}
+
+/// `cudaDeviceGetAttribute` (e.g. `CUDA_DEV_ATTR_COMPUTE_CAPABILITY_MAJOR`).
+pub fn RuntimeLib.device_attribute(l: RuntimeLib, attr: i32, device: i32) -> i32
+    needs { RuntimeCall } fails { RuntimeError } {
+    let v: i32 = 0i32
+    check(RuntimeCall.cudaDeviceGetAttribute(l.syms.cudaDeviceGetAttribute, mut v, attr, device))?
+    v
+}
+
+/// `cudaDeviceSynchronize`.
+pub fn RuntimeLib.device_synchronize(l: RuntimeLib) needs { RuntimeCall } fails { RuntimeError } {
+    check(RuntimeCall.cudaDeviceSynchronize(l.syms.cudaDeviceSynchronize))?
+}
+
+/// `cudaPeekAtLastError` — the thread's last error code without clearing it.
+pub fn RuntimeLib.peek_last_error(l: RuntimeLib) -> u32 needs { RuntimeCall } {
+    RuntimeCall.cudaPeekAtLastError(l.syms.cudaPeekAtLastError).to_u32()
+}
+
+/// `cudaGetLastError` — the thread's last error code, cleared (0 = `cudaSuccess`).
+pub fn RuntimeLib.last_error(l: RuntimeLib) -> u32 needs { RuntimeCall } {
+    RuntimeCall.cudaGetLastError(l.syms.cudaGetLastError).to_u32()
+}
+
+/// `cudaMemGetInfo`.
+pub fn RuntimeLib.mem_info(l: RuntimeLib) -> MemInfo needs { RuntimeCall } fails { RuntimeError } {
+    let free_bytes: u64 = 0u64
+    let total_bytes: u64 = 0u64
+    check(RuntimeCall.cudaMemGetInfo(l.syms.cudaMemGetInfo, mut free_bytes, mut total_bytes))?
+    MemInfo { free_bytes, total_bytes }
+}
+
+// ---- device memory ----
+
+/// Owned runtime device allocation (`cudaMalloc` / `cudaFree`). Linear.
+pub linear struct RuntimeBuffer {
+    priv ptr: u64
+    priv bytes: u64
+}
+
+/// The `void *` device pointer as a plain `u64` (what a driver `DevicePtr.from_raw` or
+/// `KernelParams.push_u64` takes).
+pub fn RuntimeBuffer.raw(b: RuntimeBuffer) -> u64 { b.ptr }
+
+/// Byte length.
+pub fn RuntimeBuffer.bytes(b: RuntimeBuffer) -> u64 { b.bytes }
+
+/// `cudaMalloc`.
+pub fn RuntimeBuffer.alloc(l: RuntimeLib, bytes: u64) -> RuntimeBuffer
+    needs { RuntimeCall } fails { RuntimeError } {
+    let p: u64 = 0u64
+    check(RuntimeCall.cudaMalloc(l.syms.cudaMalloc, mut p, bytes))?
+    if p == 0u64 { fail .Status { code: CUDA_ERROR_MEMORY_ALLOCATION.to_u32() } }
+    RuntimeBuffer { ptr: p, bytes }
+}
+
+/// `cudaFree`. Consumes the buffer (`cudaFree(NULL)` is not needed: nothing to free).
+pub fn RuntimeBuffer.free(l: RuntimeLib, move b: RuntimeBuffer)
+    needs { RuntimeCall } fails { RuntimeError } {
+    let RuntimeBuffer { ptr, bytes } = move b
+    let _ = bytes
+    check(RuntimeCall.cudaFree(l.syms.cudaFree, ptr))?
+}
+
+/// `cudaMemcpy` host → device (`cudaMemcpyHostToDevice`): copies `src` to `byte_offset`.
+pub fn RuntimeBuffer.copy_from_bytes(l: RuntimeLib, b: RuntimeBuffer, byte_offset: u64, src: [u8])
+    needs { RuntimeCall } fails { RuntimeError } {
+    if src.len() == 0u64 { return }
+    if byte_offset > b.bytes || src.len() > b.bytes - byte_offset { fail .Status { code: 1u32 } }
+    check(RuntimeCall.cudaMemcpyFromHost(l.syms.cudaMemcpy, b.ptr + byte_offset, src, src.len(),
+        MEMCPY_HOST_TO_DEVICE))?
+}
+
+/// `cudaMemcpy` device → host (`cudaMemcpyDeviceToHost`): fills `dst` from `byte_offset`.
+pub fn RuntimeBuffer.copy_to_bytes(l: RuntimeLib, b: RuntimeBuffer, byte_offset: u64, mut dst: [u8])
+    needs { RuntimeCall } fails { RuntimeError } {
+    if dst.len() == 0u64 { return }
+    if byte_offset > b.bytes || dst.len() > b.bytes - byte_offset { fail .Status { code: 1u32 } }
+    check(RuntimeCall.cudaMemcpyToHost(l.syms.cudaMemcpy, mut dst, b.ptr + byte_offset, dst.len(),
+        MEMCPY_DEVICE_TO_HOST))?
+}
+
+/// `cudaMemset` — fills `count` bytes at `byte_offset` with `value`.
+pub fn RuntimeBuffer.fill(l: RuntimeLib, b: RuntimeBuffer, byte_offset: u64, value: u8, count: u64)
+    needs { RuntimeCall } fails { RuntimeError } {
+    if count == 0u64 { return }
+    if byte_offset > b.bytes || count > b.bytes - byte_offset { fail .Status { code: 1u32 } }
+    check(RuntimeCall.cudaMemset(l.syms.cudaMemset, b.ptr + byte_offset, value.to_i32(), count))?
+}
+
+/// `cudaMemcpyAsync` host → device on a stream.
+pub fn RuntimeBuffer.copy_from_bytes_async(l: RuntimeLib, b: RuntimeBuffer, byte_offset: u64, src: [u8],
+    stream: RuntimeStream) needs { RuntimeCall } fails { RuntimeError } {
+    if src.len() == 0u64 { return }
+    if byte_offset > b.bytes || src.len() > b.bytes - byte_offset { fail .Status { code: 1u32 } }
+    check(RuntimeCall.cudaMemcpyAsyncFromHost(l.syms.cudaMemcpyAsync, b.ptr + byte_offset, src,
+        src.len(), MEMCPY_HOST_TO_DEVICE, stream.raw))?
+}
+
+/// `cudaMemcpyAsync` device → host on a stream (the stream must be synchronised before `dst` is
+/// read).
+pub fn RuntimeBuffer.copy_to_bytes_async(l: RuntimeLib, b: RuntimeBuffer, byte_offset: u64,
+    mut dst: [u8], stream: RuntimeStream) needs { RuntimeCall } fails { RuntimeError } {
+    if dst.len() == 0u64 { return }
+    if byte_offset > b.bytes || dst.len() > b.bytes - byte_offset { fail .Status { code: 1u32 } }
+    check(RuntimeCall.cudaMemcpyAsyncToHost(l.syms.cudaMemcpyAsync, mut dst, b.ptr + byte_offset,
+        dst.len(), MEMCPY_DEVICE_TO_HOST, stream.raw))?
+}
+
+/// `cudaMemsetAsync` — fills `count` bytes at `byte_offset` with `value` on a stream.
+pub fn RuntimeBuffer.fill_async(l: RuntimeLib, b: RuntimeBuffer, byte_offset: u64, value: u8,
+    count: u64, stream: RuntimeStream) needs { RuntimeCall } fails { RuntimeError } {
+    if count == 0u64 { return }
+    if byte_offset > b.bytes || count > b.bytes - byte_offset { fail .Status { code: 1u32 } }
+    check(RuntimeCall.cudaMemsetAsync(l.syms.cudaMemsetAsync, b.ptr + byte_offset, value.to_i32(),
+        count, stream.raw))?
+}
+
+/// Raw `cudaMemcpy` between two device pointers (`cudaMemcpyDeviceToDevice`) — for tests of the
+/// direction check use `raw_memcpy_unchecked`.
+pub fn RuntimeBuffer.copy_from_device(l: RuntimeLib, dst: RuntimeBuffer, dst_offset: u64,
+    src: RuntimeBuffer, src_offset: u64, bytes: u64) needs { RuntimeCall } fails { RuntimeError } {
+    if bytes == 0u64 { return }
+    if dst_offset > dst.bytes || bytes > dst.bytes - dst_offset { fail .Status { code: 1u32 } }
+    if src_offset > src.bytes || bytes > src.bytes - src_offset { fail .Status { code: 1u32 } }
+    check(RuntimeCall.cudaMemcpyRaw(l.syms.cudaMemcpy, dst.ptr + dst_offset, src.ptr + src_offset,
+        bytes, MEMCPY_DEVICE_TO_DEVICE))?
+}
+
+/// `cudaMemcpy` with an explicit `kind` (no validation — `kind = 99` answers
+/// `CUDA_ERROR_INVALID_MEMCPY_DIRECTION` (21)).
+pub fn RuntimeLib.memcpy_raw(l: RuntimeLib, dst: u64, src: u64, count: u64, kind: i32) -> i32
+    needs { RuntimeCall } {
+    RuntimeCall.cudaMemcpyRaw(l.syms.cudaMemcpy, dst, src, count, kind)
+}
+
+// ---- streams ----
+
+/// Owned runtime stream (`cudaStreamCreate` / `cudaStreamDestroy`). Linear.
+pub linear struct RuntimeStream {
+    priv raw: u64
+}
+
+/// The `cudaStream_t` as a plain `u64` (`0` is the default stream).
+pub fn RuntimeStream.raw(s: RuntimeStream) -> u64 { s.raw }
+
+/// `cudaStreamCreate`.
+pub fn RuntimeStream.create(l: RuntimeLib) -> RuntimeStream needs { RuntimeCall } fails { RuntimeError } {
+    let s: u64 = 0u64
+    check(RuntimeCall.cudaStreamCreate(l.syms.cudaStreamCreate, mut s))?
+    RuntimeStream { raw: s }
+}
+
+/// `cudaStreamDestroy`. Consumes the stream.
+pub fn RuntimeStream.destroy(l: RuntimeLib, move s: RuntimeStream)
+    needs { RuntimeCall } fails { RuntimeError } {
+    let RuntimeStream { raw } = move s
+    check(RuntimeCall.cudaStreamDestroy(l.syms.cudaStreamDestroy, raw))?
+}
+
+/// `cudaStreamSynchronize`.
+pub fn RuntimeStream.synchronize(l: RuntimeLib, s: RuntimeStream)
+    needs { RuntimeCall } fails { RuntimeError } {
+    check(RuntimeCall.cudaStreamSynchronize(l.syms.cudaStreamSynchronize, s.raw))?
+}
+
+// ---- events ----
+
+/// Owned runtime event (`cudaEventCreate` / `cudaEventDestroy`). Linear.
+pub linear struct RuntimeEvent {
+    priv raw: u64
+}
+
+/// `cudaEventCreate`.
+pub fn RuntimeEvent.create(l: RuntimeLib) -> RuntimeEvent needs { RuntimeCall } fails { RuntimeError } {
+    let e: u64 = 0u64
+    check(RuntimeCall.cudaEventCreate(l.syms.cudaEventCreate, mut e))?
+    RuntimeEvent { raw: e }
+}
+
+/// `cudaEventDestroy`. Consumes the event.
+pub fn RuntimeEvent.destroy(l: RuntimeLib, move e: RuntimeEvent)
+    needs { RuntimeCall } fails { RuntimeError } {
+    let RuntimeEvent { raw } = move e
+    check(RuntimeCall.cudaEventDestroy(l.syms.cudaEventDestroy, raw))?
+}
+
+/// `cudaEventRecord` on the default stream (`0`).
+pub fn RuntimeEvent.record(l: RuntimeLib, e: RuntimeEvent)
+    needs { RuntimeCall } fails { RuntimeError } {
+    check(RuntimeCall.cudaEventRecord(l.syms.cudaEventRecord, e.raw, 0u64))?
+}
+
+/// `cudaEventRecord` on an explicit stream.
+pub fn RuntimeEvent.record_on(l: RuntimeLib, e: RuntimeEvent, stream: RuntimeStream)
+    needs { RuntimeCall } fails { RuntimeError } {
+    check(RuntimeCall.cudaEventRecord(l.syms.cudaEventRecord, e.raw, stream.raw))?
+}
+
+/// `cudaEventSynchronize`.
+pub fn RuntimeEvent.synchronize(l: RuntimeLib, e: RuntimeEvent)
+    needs { RuntimeCall } fails { RuntimeError } {
+    check(RuntimeCall.cudaEventSynchronize(l.syms.cudaEventSynchronize, e.raw))?
+}
+
+/// `cudaEventElapsedTime` — milliseconds between two recorded events.
+pub fn RuntimeEvent.elapsed_ms(l: RuntimeLib, start: RuntimeEvent, end: RuntimeEvent) -> f32
+    needs { RuntimeCall } fails { RuntimeError } {
+    let ms: f32 = 0.0f32
+    check(RuntimeCall.cudaEventElapsedTime(l.syms.cudaEventElapsedTime, mut ms, start.raw, end.raw))?
+    ms
+}

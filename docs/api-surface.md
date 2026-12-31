@@ -418,6 +418,49 @@ sem_handle_desc(kind, handle)                                // CUDA_EXTERNAL_SE
   structs exist in `cuda.sys` only where the driver takes them by pointer with a fixed scalar
   layout (`CUDA_KERNEL_NODE_PARAMS`, `CUDA_ARRAY3D_DESCRIPTOR`, `CUDA_MEMCPY2D`, `CUmemAllocationProp`).
 
+## `cuda.runtime` — CUDA Runtime API (M4)
+
+`RuntimeLib` (linear) over `cudart64_12.dll` (`cuda.runtime` namespace: `sys.blood` = loader +
+sealed `RuntimeCall` ops + `RuntimeSymbols`, 26 exports resolved eagerly; `runtime.blood` = the
+checked layer):
+
+```blood
+linear RuntimeLib   // open() (PATH search) / open_path(dll: CStr) / close(move l)
+RuntimeLib.version(l) -> Version                  // cudaRuntimeGetVersion  (12090 -> 12, 9)
+RuntimeLib.driver_version(l) -> Version           // cudaDriverGetVersion   (13000 -> 13, 0)
+RuntimeLib.error_string(l, code: u32) -> str      // cudaGetErrorString
+RuntimeLib.error_name(l, code: u32) -> str        // cudaGetErrorName
+RuntimeLib.device_count(l) -> u32                 // cudaGetDeviceCount
+RuntimeLib.set_device(l, ordinal: i32) / current_device(l) -> i32
+RuntimeLib.device_attribute(l, attr: i32, device: i32) -> i32       // cudaDeviceGetAttribute
+RuntimeLib.device_synchronize(l)                  // cudaDeviceSynchronize
+RuntimeLib.peek_last_error(l) -> u32 / last_error(l) -> u32        // cudaPeekAtLastError / cudaGetLastError
+RuntimeLib.mem_info(l) -> MemInfo { free_bytes, total_bytes }       // cudaMemGetInfo
+RuntimeLib.memcpy_raw(l, dst: u64, src: u64, count: u64, kind: i32) -> i32   // unchecked cudaMemcpy
+
+linear RuntimeBuffer   // cudaMalloc / cudaFree; raw(b) -> u64 (device pointer), bytes(b)
+RuntimeBuffer.alloc(l, bytes) -> RuntimeBuffer
+RuntimeBuffer.free(l, move b)
+RuntimeBuffer.copy_from_bytes(l, b, offset, src: [u8])            // cudaMemcpy H2D
+RuntimeBuffer.copy_to_bytes(l, b, offset, mut dst: [u8])          // cudaMemcpy D2H
+RuntimeBuffer.copy_from_device(l, dst, dst_off, src, src_off, bytes)   // cudaMemcpy D2D
+RuntimeBuffer.fill(l, b, offset, value: u8, count: u64)           // cudaMemset
+RuntimeBuffer.copy_from_bytes_async / copy_to_bytes_async / fill_async(..., stream: RuntimeStream)
+
+linear RuntimeStream  // create(l), destroy(l, move s), synchronize(l, s), raw(s)
+linear RuntimeEvent   // create(l), destroy(l, move e), record(l, e), record_on(l, e, stream),
+                      // synchronize(l, e), elapsed_ms(l, start, end) -> f32
+```
+
+`RuntimeError`: `LibUnavailable | MissingSymbol { name } | Status { code: u32 }`. Constants:
+`CUDA_ERROR_*` (`cudaError_t` codes), `MEMCPY_*` (kinds), `CUDA_DEV_ATTR_*` (attributes).
+`error_string` / `error_name` / `peek_last_error` / `last_error` / `memcpy_raw` do not fail
+(`needs { std.Unsafe, RuntimeCall }` or just `RuntimeCall`); everything checked is
+`fails { RuntimeError }`.
+
+Interop: `RuntimeBuffer.raw(b)` is the `u64` device pointer a `cuda` driver kernel takes
+(`KernelParams.push_u64`, or `cuda.memory.DevicePtr.from_raw`).
+
 ## `cuda.blas`
 
 The BLAS library is its own DLL (`cublas64_12.dll`), so the package has its own loader handle:
