@@ -13,7 +13,7 @@ package; other workspace members appear when their milestone starts.
 | M0 | Toolchain + scaffold + launch spike + live driver smoke test | ☑ done 2026-12-31 |
 | M1 | `cuda` core driver API (cust core) | ☑ core done 2026-12-31 (see as-built notes) |
 | M3 | `cuda.ptx` + `cuda.nvrtc` + kernel fixtures *(part of the MVP)* | ☑ done 2026-12-31 — **MVP complete** |
-| M2 | `cuda` remaining driver surface (legacy ctx, graph, texture, surface, array, external) | ◐ parts 1–2 done 2026-12-31 — graphs, arrays, texture/surface objects (host + kernel side), legacy ctx; external memory, `Stream.add_callback`, stream attributes open |
+| M2 | `cuda` remaining driver surface (legacy ctx, graph, texture, surface, array, external) | ◐ parts 1–3 done 2026-12-31 — graphs, arrays, texture/surface objects (host + kernel side), legacy ctx, stream attributes + write/wait value32, VMM + external memory; `Stream.add_callback`, `cuStreamBatchMemOp`, external semaphores open |
 | M4 | `cuda.runtime` (cudart 12.9) | ☐ |
 | M5 | `cuda.blas` (blastoff, cuBLAS 12.9) | ☐ |
 | M6 | `cuda.fft` *(optional)* | ☐ |
@@ -271,9 +271,36 @@ Tests: 5 new (`cuda/m2_tests.blood`) → cuda 15, workspace 34.
   `.reg .f32 %f<8>` with `%f1..%f8` is rejected by `cuModuleLoadData` with 218
   (`CUDA_ERROR_INVALID_PTX`), `%f<9>` loads. `cuda/fixtures/README.md` carries both fixture
   hashes.
-- **Still open in M2**: `cuda.external` (`cuImportExternalMemory` family — expected to fail on
-  WDDM, needs a probe), `Stream.add_callback` (needs a root `@c_fn` callback export +
-  `allow_callbacks`), stream attributes, `cuStreamBatchMemOp`.
+- **M2 part 3 — stream attributes, stream memory ops, VMM and external memory**
+  (`cuda/stream.blood`, new `cuda/vmm.blood`, new `cuda/external.blood`; 3 more tests
+  → cuda 20, workspace 39). `sys_gen.blood` grew to 125 symbols / 149 ops with a new
+  `CUmemAllocationProp` `@repr(C)` struct (32 bytes) and the `CU_MEM_*`, `CU_EXTERNAL_MEMORY_*`,
+  `CU_SYNC_POLICY_*`, `CU_STREAM_ATTRIBUTE_*`, `CU_STREAM_WAIT_VALUE_*` constants.
+  - **Streams**: `Stream.set_sync_policy` / `Stream.sync_policy` (`cuStreamSetAttribute` /
+    `cuStreamGetAttribute` with `CU_STREAM_ATTRIBUTE_SYNCHRONIZATION_POLICY = 3`, `CUstreamAttrValue`
+    as 8 `u64` words); SPIN (2) and YIELD (3) round-trip, 0 answers `INVALID_VALUE` (1) and leaves
+    the old value. `Stream.write_value32` / `wait_value32` (`cuStreamWriteValue32_v2` /
+    `cuStreamWaitValue32_v2`) order device memory: write `0x1234abcd`, EQ-wait and GEQ-wait behind
+    it, readback exact. **`write_value64` / `wait_value64` answer `CUDA_ERROR_NOT_SUPPORTED`
+    (801)** on this driver even though `CU_DEVICE_ATTRIBUTE_CAN_USE_64_BIT_STREAM_MEM_OPS` reads 1
+    (asserted in the test).
+  - **VMM (`cuda.vmm`)**: granularity = 2 MiB; `cuMemCreate` with `CU_MEM_HANDLE_TYPE_WIN32` (NT
+    handle) answers `INVALID_VALUE` (1), with `CU_MEM_HANDLE_TYPE_WIN32_KMT` it succeeds;
+    `cuMemExportToShareableHandle(.., WIN32_KMT)` returns a 32-bit D3DKMT handle;
+    `cuMemImportFromShareableHandle` on that handle → `cuMemAddressReserve` → `cuMemMap` →
+    `cuMemSetAccess(READWRITE)` → host→device copy → device→host readback byte-exact, then
+    unmap / free / release (test asserts every step).
+  - **External memory (`cuda.external`)**: `ExternalMemory.import_win32_kmt` accepts the exported
+    KMT handle (`CUDA_EXTERNAL_MEMORY_HANDLE_DESC` as 13 `u64` words) and `destroy` releases it.
+    **Finding: `cuExternalMemoryGetMappedBuffer` on such a VMM-exported handle is not stable
+    across processes** — a fresh ctypes process answers `INVALID_VALUE` (1) while the Blood test
+    binary gets a usable device pointer (`0x204000000`, `cuMemFree_v2` frees it); the test accepts
+    either outcome and proves the pointer writable when it arrives (cuda.h: the generic route for
+    VMM-exported handles is `cuMemImportFromShareableHandle` + `cuMemMap`).
+- **Still open in M2**: `Stream.add_callback` (needs a root `@c_fn` callback export +
+  `allow_callbacks`), `cuStreamBatchMemOp` (v2 batch op with `CUstreamBatchMemOpParams`
+  (48-byte union) — the single-op forms are done), `cuMemGetHandleForAddressRange` /
+  `cuMemRetainAllocationHandle`, `cuMemAdvise` on VMM ranges, external semaphores.
 
 ## M4 — `cuda.runtime`
 

@@ -1,5 +1,7 @@
 /// Streams: `cuStreamCreateWithPriority`, `cuStreamDestroy_v2`, `cuStreamSynchronize`,
-/// `cuStreamQuery`, `cuStreamWaitEvent`, `cuStreamGetFlags`, `cuStreamGetPriority`.
+/// `cuStreamQuery`, `cuStreamWaitEvent`, `cuStreamGetFlags`, `cuStreamGetPriority`,
+/// `cuStreamSetAttribute` / `cuStreamGetAttribute` (sync policy), `cuStreamWriteValue32_v2` /
+/// `cuStreamWaitValue32_v2` (and the 64-bit forms, NOT_SUPPORTED on this driver).
 namespace cuda.stream;
 
 /// `CUstream_flags` bits (cuda.h `CUstream_flags_enum`).
@@ -97,4 +99,62 @@ pub fn Stream.priority(d: cuda.sys.Driver, s: Stream) -> i32
     let priority: i32 = 0i32
     cuda.error.check(cuda.sys.cuStreamGetPriority(d, s.raw, mut priority))?
     priority
+}
+
+/// Words in `CUstreamAttrValue` (cuda.h `CUlaunchAttributeValue_union`, 64 bytes): the sync
+/// policy lives in the low 32 bits of word 0.
+pub const STREAM_ATTR_VALUE_WORDS: u64 = 8u64
+
+/// `cuStreamSetAttribute` with `CU_STREAM_ATTRIBUTE_SYNCHRONIZATION_POLICY` (3).
+/// `policy` is one of `CU_SYNC_POLICY_AUTO` (1), `CU_SYNC_POLICY_SPIN` (2),
+/// `CU_SYNC_POLICY_YIELD` (3), `CU_SYNC_POLICY_BLOCKING_SYNC` (4) — anything else is
+/// `CUDA_ERROR_INVALID_VALUE` (1).
+pub fn Stream.set_sync_policy(d: cuda.sys.Driver, s: Stream, policy: u32)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let w: Vec<u64> = Vec.filled(STREAM_ATTR_VALUE_WORDS, 0u64)
+    w[0] = policy.to_u64()
+    cuda.error.check(cuda.sys.cuStreamSetAttribute(d, s.raw,
+        cuda.sys.CU_STREAM_ATTRIBUTE_SYNCHRONIZATION_POLICY, w.view_of()))?
+}
+
+/// `cuStreamGetAttribute` for `CU_STREAM_ATTRIBUTE_SYNCHRONIZATION_POLICY` (word 0 of
+/// `CUstreamAttrValue`).
+pub fn Stream.sync_policy(d: cuda.sys.Driver, s: Stream) -> u32
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let w: Vec<u64> = Vec.filled(STREAM_ATTR_VALUE_WORDS, 0u64)
+    cuda.error.check(cuda.sys.cuStreamGetAttribute(d, s.raw,
+        cuda.sys.CU_STREAM_ATTRIBUTE_SYNCHRONIZATION_POLICY,
+        mut w.items.slice_mut(0u64, STREAM_ATTR_VALUE_WORDS)))?
+    (w[0] & 0xffff_ffffu64).to_u32()
+}
+
+/// `cuStreamWriteValue32_v2` — enqueues a 32-bit write of `value` to the device address `addr`
+/// (`CUdeviceptr`). `flags` is `CU_STREAM_WRITE_VALUE_DEFAULT` (0) or
+/// `CU_STREAM_WRITE_VALUE_NO_MEMORY_BARRIER` (1).
+pub fn Stream.write_value32(d: cuda.sys.Driver, s: Stream, addr: u64, value: u32, flags: u32)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuStreamWriteValue32_v2(d, s.raw, addr, value, flags))?
+}
+
+/// `cuStreamWaitValue32_v2` — the stream waits until the 32-bit word at `addr` satisfies the
+/// comparison selected by `flags`: `CU_STREAM_WAIT_VALUE_GEQ` (0), `_EQ` (1), `_AND` (2),
+/// `_NOR` (3), optionally `| CU_STREAM_WAIT_VALUE_FLUSH`.
+pub fn Stream.wait_value32(d: cuda.sys.Driver, s: Stream, addr: u64, value: u32, flags: u32)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuStreamWaitValue32_v2(d, s.raw, addr, value, flags))?
+}
+
+/// `cuStreamWriteValue64_v2`.
+/// Note: returns `CUDA_ERROR_NOT_SUPPORTED` (801) on the GTX 1060 / WDDM driver 582.66
+/// (ctypes probe 2026-12-31) even though `CU_DEVICE_ATTRIBUTE_CAN_USE_64_BIT_STREAM_MEM_OPS`
+/// reads 1.
+pub fn Stream.write_value64(d: cuda.sys.Driver, s: Stream, addr: u64, value: u64, flags: u32)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuStreamWriteValue64_v2(d, s.raw, addr, value, flags))?
+}
+
+/// `cuStreamWaitValue64_v2` — see `write_value64` for the NOT_SUPPORTED finding on this driver.
+pub fn Stream.wait_value64(d: cuda.sys.Driver, s: Stream, addr: u64, value: u64, flags: u32)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuStreamWaitValue64_v2(d, s.raw, addr, value, flags))?
 }

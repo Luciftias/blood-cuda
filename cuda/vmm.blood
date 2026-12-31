@@ -1,0 +1,149 @@
+/// Virtual memory management (VMM) — the generic allocation primitives behind CUDA's
+/// shareable-handle / external-memory path on Windows:
+/// `cuMemGetAllocationGranularity`, `cuMemCreate`, `cuMemRelease`,
+/// `cuMemExportToShareableHandle`, `cuMemImportFromShareableHandle`, `cuMemAddressReserve`,
+/// `cuMemAddressFree`, `cuMemMap`, `cuMemUnmap`, `cuMemSetAccess`.
+///
+/// Verified on the GTX 1060 (driver 582.66 / WDDM, ctypes probe 2026-12-31): a 2 MiB
+/// `CU_MEM_ALLOCATION_TYPE_PINNED` allocation created with `CU_MEM_HANDLE_TYPE_WIN32_KMT`
+/// (`cuMemCreate`) exports a 32-bit D3DKMT handle via `cuMemExportToShareableHandle`, the same
+/// handle re-imports with `cuMemImportFromShareableHandle`, maps into a reserved address range
+/// (`cuMemMap` + `cuMemSetAccess`) and reads/writes correctly. `CU_MEM_HANDLE_TYPE_WIN32`
+/// (NT handle) made `cuMemCreate` answer `CUDA_ERROR_INVALID_VALUE` (1) in the same probe.
+namespace cuda.vmm;
+
+/// `CUmemAllocationProp` (cuda.h, `CUmemAllocationProp_v1`): 32 bytes on x86-64.
+/// `alloc_flags` holds the 8-byte `allocFlags` sub-struct (compressionType +
+/// gpuDirectRDMACapable + usage + reserved[4]) flattened to two `u32` words — zero for a plain
+/// allocation.
+@derive(Copy, Eq)
+pub struct AllocationProp {
+    pub kind: u32
+    pub requested_handle_types: u32
+    pub location_kind: u32
+    pub location_id: i32
+    pub win32_handle_metadata: u64
+    pub alloc_flags: u32
+    pub reserved0: u32
+}
+
+/// A pinned, device-local allocation property: `type = CU_MEM_ALLOCATION_TYPE_PINNED`,
+/// `location = {CU_MEM_LOCATION_TYPE_DEVICE, device_id}`, `win32HandleMetaData = NULL`.
+/// `requested_handle_types` is a bitmask of `CU_MEM_HANDLE_TYPE_*` (`0` = not shareable).
+pub fn AllocationProp.device(device_id: i32, requested_handle_types: u32) -> AllocationProp {
+    AllocationProp {
+        kind: cuda.sys.CU_MEM_ALLOCATION_TYPE_PINNED,
+        requested_handle_types,
+        location_kind: cuda.sys.CU_MEM_LOCATION_TYPE_DEVICE,
+        location_id: device_id,
+        win32_handle_metadata: 0u64,
+        alloc_flags: 0u32,
+        reserved0: 0u32,
+    }
+}
+
+priv fn to_sys(p: AllocationProp) -> cuda.sys.CUmemAllocationProp {
+    cuda.sys.CUmemAllocationProp {
+        kind: p.kind,
+        requested_handle_types: p.requested_handle_types,
+        location_kind: p.location_kind,
+        location_id: p.location_id,
+        win32_handle_metadata: p.win32_handle_metadata,
+        alloc_flags: p.alloc_flags,
+        reserved0: p.reserved0,
+    }
+}
+
+/// `cuMemGetAllocationGranularity` with `CU_MEM_ALLOC_GRANULARITY_MINIMUM` (0). On the GTX 1060
+/// this is 2 MiB.
+pub fn granularity(d: cuda.sys.Driver, prop: AllocationProp) -> u64
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let gran: u64 = 0u64
+    cuda.error.check(cuda.sys.cuMemGetAllocationGranularity(d, mut gran, to_sys(prop),
+        cuda.sys.CU_MEM_ALLOC_GRANULARITY_MINIMUM))?
+    gran
+}
+
+/// Owned `CUmemGenericAllocationHandle` (`cuMemCreate` / `cuMemImportFromShareableHandle`,
+/// freed by `cuMemRelease`). Linear.
+pub linear struct MemoryAllocation {
+    priv raw: u64
+}
+
+/// Raw `CUmemGenericAllocationHandle`.
+pub fn MemoryAllocation.raw(a: MemoryAllocation) -> u64 { a.raw }
+
+/// `cuMemCreate` (flags = 0) — creates a physical allocation of `size` bytes; `size` must be a
+/// multiple of `granularity(prop)`.
+pub fn MemoryAllocation.create(d: cuda.sys.Driver, size: u64, prop: AllocationProp)
+    -> MemoryAllocation needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let raw: u64 = 0u64
+    cuda.error.check(cuda.sys.cuMemCreate(d, mut raw, size, to_sys(prop), 0u64))?
+    if raw == 0u64 { fail .NullHandle { what: "CUmemGenericAllocationHandle" } }
+    MemoryAllocation { raw }
+}
+
+/// `cuMemRelease`. Consumes the handle (the allocation is freed once nothing maps it any more).
+pub fn MemoryAllocation.release(d: cuda.sys.Driver, move a: MemoryAllocation)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let MemoryAllocation { raw } = move a
+    cuda.error.check(cuda.sys.cuMemRelease(d, raw))?
+}
+
+/// `cuMemExportToShareableHandle` (flags = 0) — returns the OS handle for the allocation.
+/// `handle_type` is a `CU_MEM_HANDLE_TYPE_*` that was requested in `AllocationProp`.
+pub fn export_shareable_handle(d: cuda.sys.Driver, a: MemoryAllocation, handle_type: u32) -> u64
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let shareable: u64 = 0u64
+    cuda.error.check(cuda.sys.cuMemExportToShareableHandle(d, mut shareable, a.raw, handle_type, 0u64))?
+    shareable
+}
+
+/// `cuMemImportFromShareableHandle` — imports an OS handle produced by
+/// `cuMemExportToShareableHandle` as a generic allocation handle.
+pub fn import_shareable_handle(d: cuda.sys.Driver, os_handle: u64, handle_type: u32) -> MemoryAllocation
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let raw: u64 = 0u64
+    cuda.error.check(cuda.sys.cuMemImportFromShareableHandle(d, mut raw, os_handle, handle_type))?
+    if raw == 0u64 { fail .NullHandle { what: "CUmemGenericAllocationHandle" } }
+    MemoryAllocation { raw }
+}
+
+/// `cuMemAddressReserve` (alignment 0, address hint 0, flags 0) — reserves `size` bytes of
+/// device virtual address space and returns the start address.
+pub fn address_reserve(d: cuda.sys.Driver, size: u64) -> u64
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let ptr: u64 = 0u64
+    cuda.error.check(cuda.sys.cuMemAddressReserve(d, mut ptr, size, 0u64, 0u64, 0u64))?
+    if ptr == 0u64 { fail .NullHandle { what: "device virtual address" } }
+    ptr
+}
+
+/// `cuMemAddressFree` — releases a range obtained from `address_reserve` (must be unmapped).
+pub fn address_free(d: cuda.sys.Driver, ptr: u64, size: u64)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuMemAddressFree(d, ptr, size))?
+}
+
+/// `cuMemMap` (offset 0, flags 0) — maps `size` bytes of `handle` at a reserved address.
+pub fn map(d: cuda.sys.Driver, ptr: u64, size: u64, handle: MemoryAllocation)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuMemMap(d, ptr, size, 0u64, handle.raw, 0u64))?
+}
+
+/// `cuMemUnmap`.
+pub fn unmap(d: cuda.sys.Driver, ptr: u64, size: u64)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuMemUnmap(d, ptr, size))?
+}
+
+/// `cuMemSetAccess` — grants read/write access to a mapped range for one device
+/// (`CU_MEM_ACCESS_FLAGS_PROT_READWRITE` in a single `CUmemAccessDesc`, 12 bytes: location
+/// `{DEVICE, device_id}` + flags).
+pub fn set_device_access(d: cuda.sys.Driver, ptr: u64, size: u64, device_id: u32)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let w: Vec<u64> = Vec.filled(2u64, 0u64)
+    w[0] = cuda.sys.CU_MEM_LOCATION_TYPE_DEVICE.to_u64() | (device_id.to_u64() << 32u64)
+    w[1] = cuda.sys.CU_MEM_ACCESS_FLAGS_PROT_READWRITE.to_u64()
+    cuda.error.check(cuda.sys.cuMemSetAccess(d, ptr, size, w.view_of(), 1u64))?
+}

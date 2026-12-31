@@ -86,6 +86,26 @@ works: `cuSurfObjectCreate` over a 4×4 `UNSIGNED_INT32` array, kernel writes `0
 answers 218 (`CUDA_ERROR_INVALID_PTX`); `%f<9>` loads. 2 more live tests (7 total in
 `cuda/m2_tests.blood`).
 
+M2 part 3 probes (same day): `cuStreamSetAttribute` / `cuStreamGetAttribute` with
+`CU_STREAM_ATTRIBUTE_SYNCHRONIZATION_POLICY` (3) accept 1..4 (`CU_SYNC_POLICY_*`) and round-trip
+word 0 of the 64-byte `CUstreamAttrValue`; value 0 → 1 (`INVALID_VALUE`) and the old value
+stays. `cuStreamWriteValue32_v2` / `cuStreamWaitValue32_v2` work on device memory (GEQ and EQ);
+**`cuStreamWriteValue64_v2` / `cuStreamWaitValue64_v2` → 801 (`CUDA_ERROR_NOT_SUPPORTED`)** while
+`CU_DEVICE_ATTRIBUTE_CAN_USE_64_BIT_STREAM_MEM_OPS` (105) reads 1. `cuMemGetAllocationGranularity`
+= 2 MiB; `cuMemCreate` pinned+`CU_MEM_HANDLE_TYPE_WIN32` (2) → **1 (`INVALID_VALUE`)**,
+pinned+`CU_MEM_HANDLE_TYPE_WIN32_KMT` (4) → 0, `cuMemExportToShareableHandle(.., 4)` → 32-bit
+D3DKMT handle, `cuMemImportFromShareableHandle` → 0, `cuMemAddressReserve` (e.g. `0x204000000`) →
+`cuMemMap` → `cuMemSetAccess` → `cuMemMemsetD32`/copy OK, clean up all 0.
+`cuImportExternalMemory` with `CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_KMT` (3) and that
+handle → 0; **`cuExternalMemoryGetMappedBuffer` is not stable across processes**: a fresh ctypes
+process answers 1, after a previous VMM map/unmap in the same process (or in the Blood test
+binary) it answers 0 with a device pointer (`0x204000000`), which `cuMemFree_v2` frees. The
+generic mapping route is `cuMemImportFromShareableHandle` + `cuMemMap`. `cuMemMap` directly on a
+`CUexternalMemory` handle → 1. Device attributes: `VIRTUAL_MEMORY_MANAGEMENT_SUPPORTED` (102) = 1,
+`MEMORY_POOLS_SUPPORTED` (115) = 1, `CAN_USE_STREAM_MEM_OPS` (104) = 1,
+`HANDLE_TYPE_WIN32` (121) = 1, `HANDLE_TYPE_POSIX_FD` (120) / `HANDLE_TYPE_WIN32_KMT` (122) = 0,
+`CONCURRENT_MANAGED_ACCESS` (89) = 0. 3 more live tests (10 total in `cuda/m2_tests.blood`).
+
 NVRTC 12.9 probe (same day, `nvrtc64_120_0.dll` from the cu12 wheel): loading only the NVRTC DLL
 from its folder makes `nvrtcCompileProgram` return **7** (`NVRTC_ERROR_BUILTIN_OPERATION_FAILURE`);
 preloading `nvrtc-builtins64_129.dll` (same folder, full path) or `add_dll_directory` fixes it.

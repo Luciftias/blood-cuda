@@ -116,6 +116,25 @@ pub shareable extern service CuCall {
     @indirect priv fn cuSurfObjectCreate(fp: u64, mut surf: u64, @ptr res: [u64]) -> i32;
     @indirect priv fn cuSurfObjectDestroy(fp: u64, surf: u64) -> i32;
     @indirect priv fn cuSurfObjectGetResourceDesc(fp: u64, @ptr mut res: [u64], surf: u64) -> i32;
+    @indirect priv fn cuStreamSetAttribute(fp: u64, stream: u64, attr: u32, @ptr value: [u64]) -> i32;
+    @indirect priv fn cuStreamGetAttribute(fp: u64, stream: u64, attr: u32, @ptr mut value: [u64]) -> i32;
+    @indirect priv fn cuStreamWriteValue32_v2(fp: u64, stream: u64, addr: u64, value: u32, flags: u32) -> i32;
+    @indirect priv fn cuStreamWaitValue32_v2(fp: u64, stream: u64, addr: u64, value: u32, flags: u32) -> i32;
+    @indirect priv fn cuStreamWriteValue64_v2(fp: u64, stream: u64, addr: u64, value: u64, flags: u32) -> i32;
+    @indirect priv fn cuStreamWaitValue64_v2(fp: u64, stream: u64, addr: u64, value: u64, flags: u32) -> i32;
+    @indirect priv fn cuMemGetAllocationGranularity(fp: u64, mut granularity: u64, prop: CUmemAllocationProp, option: i32) -> i32;
+    @indirect priv fn cuMemCreate(fp: u64, mut handle: u64, size: u64, prop: CUmemAllocationProp, flags: u64) -> i32;
+    @indirect priv fn cuMemRelease(fp: u64, handle: u64) -> i32;
+    @indirect priv fn cuMemExportToShareableHandle(fp: u64, mut shareable: u64, handle: u64, handle_type: u32, flags: u64) -> i32;
+    @indirect priv fn cuMemImportFromShareableHandle(fp: u64, mut handle: u64, os_handle: u64, handle_type: u32) -> i32;
+    @indirect priv fn cuMemAddressReserve(fp: u64, mut ptr: u64, size: u64, alignment: u64, addr: u64, flags: u64) -> i32;
+    @indirect priv fn cuMemAddressFree(fp: u64, ptr: u64, size: u64) -> i32;
+    @indirect priv fn cuMemMap(fp: u64, ptr: u64, size: u64, offset: u64, handle: u64, flags: u64) -> i32;
+    @indirect priv fn cuMemUnmap(fp: u64, ptr: u64, size: u64) -> i32;
+    @indirect priv fn cuMemSetAccess(fp: u64, ptr: u64, size: u64, @ptr desc: [u64], count: u64) -> i32;
+    @indirect priv fn cuImportExternalMemory(fp: u64, mut ext_mem: u64, @ptr desc: [u64]) -> i32;
+    @indirect priv fn cuDestroyExternalMemory(fp: u64, ext_mem: u64) -> i32;
+    @indirect priv fn cuExternalMemoryGetMappedBuffer(fp: u64, mut dev_ptr: u64, ext_mem: u64, @ptr buf_desc: [u64]) -> i32;
     @indirect priv fn cuMemcpyHtoD_v2_u16(fp: u64, dst: u64, @ptr src: [u16], bytes: u64) -> i32;
     @indirect priv fn cuMemcpyHtoD_v2_u32(fp: u64, dst: u64, @ptr src: [u32], bytes: u64) -> i32;
     @indirect priv fn cuMemcpyHtoD_v2_u64(fp: u64, dst: u64, @ptr src: [u64], bytes: u64) -> i32;
@@ -251,6 +270,25 @@ pub struct Symbols {
     priv cuSurfObjectCreate: u64
     priv cuSurfObjectDestroy: u64
     priv cuSurfObjectGetResourceDesc: u64
+    priv cuStreamSetAttribute: u64
+    priv cuStreamGetAttribute: u64
+    priv cuStreamWriteValue32_v2: u64
+    priv cuStreamWaitValue32_v2: u64
+    priv cuStreamWriteValue64_v2: u64
+    priv cuStreamWaitValue64_v2: u64
+    priv cuMemGetAllocationGranularity: u64
+    priv cuMemCreate: u64
+    priv cuMemRelease: u64
+    priv cuMemExportToShareableHandle: u64
+    priv cuMemImportFromShareableHandle: u64
+    priv cuMemAddressReserve: u64
+    priv cuMemAddressFree: u64
+    priv cuMemMap: u64
+    priv cuMemUnmap: u64
+    priv cuMemSetAccess: u64
+    priv cuImportExternalMemory: u64
+    priv cuDestroyExternalMemory: u64
+    priv cuExternalMemoryGetMappedBuffer: u64
 }
 
 // ---- raw call helpers: one per op, inside this namespace, result returned unchecked ----
@@ -572,6 +610,63 @@ pub fn cuSurfObjectDestroy(d: Driver, surf: u64) -> i32 needs { CuCall } {
 pub fn cuSurfObjectGetResourceDesc(d: Driver, mut res: [u64], surf: u64) -> i32 needs { CuCall } {
     CuCall.cuSurfObjectGetResourceDesc(d.syms.cuSurfObjectGetResourceDesc, mut res, surf)
 }
+pub fn cuStreamSetAttribute(d: Driver, stream: u64, attr: u32, value: [u64]) -> i32 needs { CuCall } {
+    CuCall.cuStreamSetAttribute(d.syms.cuStreamSetAttribute, stream, attr, value)
+}
+pub fn cuStreamGetAttribute(d: Driver, stream: u64, attr: u32, mut value: [u64]) -> i32 needs { CuCall } {
+    CuCall.cuStreamGetAttribute(d.syms.cuStreamGetAttribute, stream, attr, mut value)
+}
+pub fn cuStreamWriteValue32_v2(d: Driver, stream: u64, addr: u64, value: u32, flags: u32) -> i32 needs { CuCall } {
+    CuCall.cuStreamWriteValue32_v2(d.syms.cuStreamWriteValue32_v2, stream, addr, value, flags)
+}
+pub fn cuStreamWaitValue32_v2(d: Driver, stream: u64, addr: u64, value: u32, flags: u32) -> i32 needs { CuCall } {
+    CuCall.cuStreamWaitValue32_v2(d.syms.cuStreamWaitValue32_v2, stream, addr, value, flags)
+}
+pub fn cuStreamWriteValue64_v2(d: Driver, stream: u64, addr: u64, value: u64, flags: u32) -> i32 needs { CuCall } {
+    CuCall.cuStreamWriteValue64_v2(d.syms.cuStreamWriteValue64_v2, stream, addr, value, flags)
+}
+pub fn cuStreamWaitValue64_v2(d: Driver, stream: u64, addr: u64, value: u64, flags: u32) -> i32 needs { CuCall } {
+    CuCall.cuStreamWaitValue64_v2(d.syms.cuStreamWaitValue64_v2, stream, addr, value, flags)
+}
+pub fn cuMemGetAllocationGranularity(d: Driver, mut granularity: u64, prop: CUmemAllocationProp, option: i32) -> i32 needs { CuCall } {
+    CuCall.cuMemGetAllocationGranularity(d.syms.cuMemGetAllocationGranularity, mut granularity, prop, option)
+}
+pub fn cuMemCreate(d: Driver, mut handle: u64, size: u64, prop: CUmemAllocationProp, flags: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemCreate(d.syms.cuMemCreate, mut handle, size, prop, flags)
+}
+pub fn cuMemRelease(d: Driver, handle: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemRelease(d.syms.cuMemRelease, handle)
+}
+pub fn cuMemExportToShareableHandle(d: Driver, mut shareable: u64, handle: u64, handle_type: u32, flags: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemExportToShareableHandle(d.syms.cuMemExportToShareableHandle, mut shareable, handle, handle_type, flags)
+}
+pub fn cuMemImportFromShareableHandle(d: Driver, mut handle: u64, os_handle: u64, handle_type: u32) -> i32 needs { CuCall } {
+    CuCall.cuMemImportFromShareableHandle(d.syms.cuMemImportFromShareableHandle, mut handle, os_handle, handle_type)
+}
+pub fn cuMemAddressReserve(d: Driver, mut ptr: u64, size: u64, alignment: u64, addr: u64, flags: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemAddressReserve(d.syms.cuMemAddressReserve, mut ptr, size, alignment, addr, flags)
+}
+pub fn cuMemAddressFree(d: Driver, ptr: u64, size: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemAddressFree(d.syms.cuMemAddressFree, ptr, size)
+}
+pub fn cuMemMap(d: Driver, ptr: u64, size: u64, offset: u64, handle: u64, flags: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemMap(d.syms.cuMemMap, ptr, size, offset, handle, flags)
+}
+pub fn cuMemUnmap(d: Driver, ptr: u64, size: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemUnmap(d.syms.cuMemUnmap, ptr, size)
+}
+pub fn cuMemSetAccess(d: Driver, ptr: u64, size: u64, desc: [u64], count: u64) -> i32 needs { CuCall } {
+    CuCall.cuMemSetAccess(d.syms.cuMemSetAccess, ptr, size, desc, count)
+}
+pub fn cuImportExternalMemory(d: Driver, mut ext_mem: u64, desc: [u64]) -> i32 needs { CuCall } {
+    CuCall.cuImportExternalMemory(d.syms.cuImportExternalMemory, mut ext_mem, desc)
+}
+pub fn cuDestroyExternalMemory(d: Driver, ext_mem: u64) -> i32 needs { CuCall } {
+    CuCall.cuDestroyExternalMemory(d.syms.cuDestroyExternalMemory, ext_mem)
+}
+pub fn cuExternalMemoryGetMappedBuffer(d: Driver, mut dev_ptr: u64, ext_mem: u64, buf_desc: [u64]) -> i32 needs { CuCall } {
+    CuCall.cuExternalMemoryGetMappedBuffer(d.syms.cuExternalMemoryGetMappedBuffer, mut dev_ptr, ext_mem, buf_desc)
+}
 pub fn cuMemcpyHtoD_v2_u16(d: Driver, dst: u64, src: [u16], bytes: u64) -> i32 needs { CuCall } {
     CuCall.cuMemcpyHtoD_v2_u16(d.syms.cuMemcpyHtoD_v2, dst, src, bytes)
 }
@@ -755,6 +850,25 @@ pub fn resolve_symbols(hmod: u64) -> Symbols needs { WinKernel } fails { cuda.er
         cuSurfObjectCreate: require_sym(hmod, c"cuSurfObjectCreate", "cuSurfObjectCreate")?
         cuSurfObjectDestroy: require_sym(hmod, c"cuSurfObjectDestroy", "cuSurfObjectDestroy")?
         cuSurfObjectGetResourceDesc: require_sym(hmod, c"cuSurfObjectGetResourceDesc", "cuSurfObjectGetResourceDesc")?
+        cuStreamSetAttribute: require_sym(hmod, c"cuStreamSetAttribute", "cuStreamSetAttribute")?
+        cuStreamGetAttribute: require_sym(hmod, c"cuStreamGetAttribute", "cuStreamGetAttribute")?
+        cuStreamWriteValue32_v2: require_sym(hmod, c"cuStreamWriteValue32_v2", "cuStreamWriteValue32_v2")?
+        cuStreamWaitValue32_v2: require_sym(hmod, c"cuStreamWaitValue32_v2", "cuStreamWaitValue32_v2")?
+        cuStreamWriteValue64_v2: require_sym(hmod, c"cuStreamWriteValue64_v2", "cuStreamWriteValue64_v2")?
+        cuStreamWaitValue64_v2: require_sym(hmod, c"cuStreamWaitValue64_v2", "cuStreamWaitValue64_v2")?
+        cuMemGetAllocationGranularity: require_sym(hmod, c"cuMemGetAllocationGranularity", "cuMemGetAllocationGranularity")?
+        cuMemCreate: require_sym(hmod, c"cuMemCreate", "cuMemCreate")?
+        cuMemRelease: require_sym(hmod, c"cuMemRelease", "cuMemRelease")?
+        cuMemExportToShareableHandle: require_sym(hmod, c"cuMemExportToShareableHandle", "cuMemExportToShareableHandle")?
+        cuMemImportFromShareableHandle: require_sym(hmod, c"cuMemImportFromShareableHandle", "cuMemImportFromShareableHandle")?
+        cuMemAddressReserve: require_sym(hmod, c"cuMemAddressReserve", "cuMemAddressReserve")?
+        cuMemAddressFree: require_sym(hmod, c"cuMemAddressFree", "cuMemAddressFree")?
+        cuMemMap: require_sym(hmod, c"cuMemMap", "cuMemMap")?
+        cuMemUnmap: require_sym(hmod, c"cuMemUnmap", "cuMemUnmap")?
+        cuMemSetAccess: require_sym(hmod, c"cuMemSetAccess", "cuMemSetAccess")?
+        cuImportExternalMemory: require_sym(hmod, c"cuImportExternalMemory", "cuImportExternalMemory")?
+        cuDestroyExternalMemory: require_sym(hmod, c"cuDestroyExternalMemory", "cuDestroyExternalMemory")?
+        cuExternalMemoryGetMappedBuffer: require_sym(hmod, c"cuExternalMemoryGetMappedBuffer", "cuExternalMemoryGetMappedBuffer")?
     }
 }
 
@@ -815,6 +929,21 @@ pub struct CUDA_ARRAY3D_DESCRIPTOR {
     pub format: u32
     pub num_channels: u32
     pub flags: u32
+}
+
+/// `CUmemAllocationProp` (cuda.h, CUmemAllocationProp_v1): 32 bytes on x86-64. `alloc_flags`
+/// holds the 8-byte `allocFlags` sub-struct (compressionType, gpuDirectRDMACapable, usage,
+/// reserved[4]) flattened to two u32 words; zero for a plain allocation.
+@derive(Copy)
+@repr(C)
+pub struct CUmemAllocationProp {
+    pub kind: u32
+    pub requested_handle_types: u32
+    pub location_kind: u32
+    pub location_id: i32
+    pub win32_handle_metadata: u64
+    pub alloc_flags: u32
+    pub reserved0: u32
 }
 
 // ---- constants (cuda.h 13.0.96) ----
@@ -911,4 +1040,40 @@ pub const CU_GRAPH_NODE_TYPE_GRAPH: i32 = 4i32
 pub const CU_GRAPH_NODE_TYPE_EMPTY: i32 = 5i32
 pub const CU_GRAPH_NODE_TYPE_WAIT_EVENT: i32 = 6i32
 pub const CU_GRAPH_NODE_TYPE_EVENT_RECORD: i32 = 7i32
+pub const CU_MEM_ALLOCATION_TYPE_PINNED: u32 = 1u32
+pub const CU_MEM_ALLOCATION_TYPE_MANAGED: u32 = 2u32
+pub const CU_MEM_HANDLE_TYPE_NONE: u32 = 0u32
+pub const CU_MEM_HANDLE_TYPE_POSIX_FILE_DESCRIPTOR: u32 = 1u32
+pub const CU_MEM_HANDLE_TYPE_WIN32: u32 = 2u32
+pub const CU_MEM_HANDLE_TYPE_WIN32_KMT: u32 = 4u32
+pub const CU_MEM_HANDLE_TYPE_FABRIC: u32 = 8u32
+pub const CU_MEM_ACCESS_FLAGS_PROT_NONE: u32 = 0u32
+pub const CU_MEM_ACCESS_FLAGS_PROT_READ: u32 = 1u32
+pub const CU_MEM_ACCESS_FLAGS_PROT_READWRITE: u32 = 3u32
+pub const CU_MEM_ALLOC_GRANULARITY_MINIMUM: i32 = 0i32
+pub const CU_MEM_ALLOC_GRANULARITY_RECOMMENDED: i32 = 1i32
+pub const CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD: u32 = 1u32
+pub const CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32: u32 = 2u32
+pub const CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_KMT: u32 = 3u32
+pub const CU_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_HEAP: u32 = 4u32
+pub const CU_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_RESOURCE: u32 = 5u32
+pub const CU_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_RESOURCE: u32 = 6u32
+pub const CU_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_RESOURCE_KMT: u32 = 7u32
+pub const CU_EXTERNAL_MEMORY_HANDLE_TYPE_NVSCIBUF: u32 = 8u32
+pub const CU_EXTERNAL_MEMORY_HANDLE_TYPE_DMABUF_FD: u32 = 9u32
+pub const CUDA_EXTERNAL_MEMORY_DEDICATED: u32 = 1u32
+pub const CU_SYNC_POLICY_AUTO: u32 = 1u32
+pub const CU_SYNC_POLICY_SPIN: u32 = 2u32
+pub const CU_SYNC_POLICY_YIELD: u32 = 3u32
+pub const CU_SYNC_POLICY_BLOCKING_SYNC: u32 = 4u32
+pub const CU_STREAM_ATTRIBUTE_ACCESS_POLICY_WINDOW: u32 = 1u32
+pub const CU_STREAM_ATTRIBUTE_SYNCHRONIZATION_POLICY: u32 = 3u32
+pub const CU_STREAM_ATTRIBUTE_PRIORITY: u32 = 8u32
+pub const CU_STREAM_WAIT_VALUE_GEQ: u32 = 0u32
+pub const CU_STREAM_WAIT_VALUE_EQ: u32 = 1u32
+pub const CU_STREAM_WAIT_VALUE_AND: u32 = 2u32
+pub const CU_STREAM_WAIT_VALUE_NOR: u32 = 3u32
+pub const CU_STREAM_WAIT_VALUE_FLUSH: u32 = 1073741824u32
+pub const CU_STREAM_WRITE_VALUE_DEFAULT: u32 = 0u32
+pub const CU_STREAM_WRITE_VALUE_NO_MEMORY_BARRIER: u32 = 1u32
 

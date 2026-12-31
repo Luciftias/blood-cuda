@@ -432,3 +432,168 @@ test "M2: a kernel writes and reads a surface object (sust/suld) and the array h
         assert arrgot[1] == 0u32
     }
 }
+test "M2: stream sync-policy attribute round-trips; write_value32 / wait_value32 order device memory" {
+    provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let s = cuda.stream.Stream.create(d, cuda.stream.StreamFlags.default())?
+        defer cuda.stream.Stream.close(d, move s)?
+
+        cuda.stream.Stream.set_sync_policy(d, s, cuda.sys.CU_SYNC_POLICY_SPIN)?
+        assert cuda.stream.Stream.sync_policy(d, s)? == 2u32
+        cuda.stream.Stream.set_sync_policy(d, s, cuda.sys.CU_SYNC_POLICY_YIELD)?
+        assert cuda.stream.Stream.sync_policy(d, s)? == 3u32
+
+        // 0 is not a CUsynchronizationPolicy: CUDA_ERROR_INVALID_VALUE (1), old value kept
+        let bad: Result<(), cuda.error.Error> = try cuda.stream.Stream.set_sync_policy(d, s, 0u32)
+        match bad {
+            .Ok(_) => assert false,
+            .Err(e) => match cuda.error.Error.code(e) {
+                .Some(code) => assert code == 1u32,
+                .None => assert false,
+            },
+        }
+        assert cuda.stream.Stream.sync_policy(d, s)? == 3u32
+
+        let buf = cuda.memory.DeviceBuffer.zeroed<u32>(d, 1u64)?
+        defer cuda.memory.DeviceBuffer.free(d, move buf)?
+
+        cuda.stream.Stream.write_value32(d, s, buf.ptr().raw(), 0x1234abcdu32,
+            cuda.sys.CU_STREAM_WRITE_VALUE_DEFAULT)?
+        // both waits are queued behind the write: EQ on the written value, GEQ on a lower bound
+        cuda.stream.Stream.wait_value32(d, s, buf.ptr().raw(), 0x1234abcdu32,
+            cuda.sys.CU_STREAM_WAIT_VALUE_EQ)?
+        cuda.stream.Stream.wait_value32(d, s, buf.ptr().raw(), 0x1000u32,
+            cuda.sys.CU_STREAM_WAIT_VALUE_GEQ)?
+        cuda.stream.Stream.synchronize(d, s)?
+
+        let got: Vec<u32> = Vec.filled(1u64, 0u32)
+        cuda.memory.copy_dtoh_u32(d, buf.ptr(), mut got.items.slice_mut(0u64, 1u64))?
+        assert got[0] == 0x1234abcdu32
+
+        // 64-bit stream mem ops answer CUDA_ERROR_NOT_SUPPORTED (801) on this driver
+        let w64: Result<(), cuda.error.Error> = try cuda.stream.Stream.write_value64(d, s,
+            buf.ptr().raw(), 0x1122334455667788u64, 0u32)
+        match w64 {
+            .Ok(_) => assert false,
+            .Err(e) => match cuda.error.Error.code(e) {
+                .Some(code) => assert code == 801u32,
+                .None => assert false,
+            },
+        }
+    }
+}
+
+test "M2: VMM allocation exports a Win32 KMT handle, re-imports, maps and reads back" {
+    provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let prop = cuda.vmm.AllocationProp.device(0i32, cuda.sys.CU_MEM_HANDLE_TYPE_WIN32_KMT)
+        let gran = cuda.vmm.granularity(d, prop)?
+        assert gran == 2097152u64
+
+        // CU_MEM_HANDLE_TYPE_WIN32 (NT handle) makes cuMemCreate answer INVALID_VALUE (1) here
+        let prop_nt = cuda.vmm.AllocationProp.device(0i32, cuda.sys.CU_MEM_HANDLE_TYPE_WIN32)
+        let nt: Result<cuda.vmm.MemoryAllocation, cuda.error.Error> =
+            try cuda.vmm.MemoryAllocation.create(d, gran, prop_nt)
+        match nt {
+            .Ok(leaked) => {
+                cuda.vmm.MemoryAllocation.release(d, move leaked)?
+                assert false
+            },
+            .Err(e) => match cuda.error.Error.code(e) {
+                .Some(code) => assert code == 1u32,
+                .None => assert false,
+            },
+        }
+
+        let a = cuda.vmm.MemoryAllocation.create(d, gran, prop)?
+        defer cuda.vmm.MemoryAllocation.release(d, move a)?
+        let handle = cuda.vmm.export_shareable_handle(d, a, cuda.sys.CU_MEM_HANDLE_TYPE_WIN32_KMT)?
+        assert handle != 0u64
+
+        let a2 = cuda.vmm.import_shareable_handle(d, handle, cuda.sys.CU_MEM_HANDLE_TYPE_WIN32_KMT)?
+        defer cuda.vmm.MemoryAllocation.release(d, move a2)?
+
+        let ptr = cuda.vmm.address_reserve(d, gran)?
+        defer cuda.vmm.address_free(d, ptr, gran)?
+        cuda.vmm.map(d, ptr, gran, a2)?
+        defer cuda.vmm.unmap(d, ptr, gran)?
+        cuda.vmm.set_device_access(d, ptr, gran, 0u32)?
+
+        let src: Vec<u8> = Vec.with_capacity(16u64)
+        for i in 0..16u64 { src.push((i * 7u64 + 3u64).to_u8()) }
+        let p = cuda.memory.DevicePtr.from_raw(ptr)
+        cuda.memory.memcpy_htod(d, p, src.view_of())?
+
+        let got: Vec<u8> = Vec.filled(16u64, 0u8)
+        cuda.memory.memcpy_dtoh(d, p, mut got.items.slice_mut(0u64, 16u64))?
+        for i in 0..16u64 {
+            assert got[i] == src[i]
+        }
+    }
+}
+
+test "M2: cuImportExternalMemory imports the exported KMT handle and maps a buffer" {
+    provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let prop = cuda.vmm.AllocationProp.device(0i32, cuda.sys.CU_MEM_HANDLE_TYPE_WIN32_KMT)
+        let gran = cuda.vmm.granularity(d, prop)?
+        let a = cuda.vmm.MemoryAllocation.create(d, gran, prop)?
+        defer cuda.vmm.MemoryAllocation.release(d, move a)?
+        let handle = cuda.vmm.export_shareable_handle(d, a, cuda.sys.CU_MEM_HANDLE_TYPE_WIN32_KMT)?
+
+        let ext = cuda.external.ExternalMemory.import_win32_kmt(d, handle, gran)?
+        defer cuda.external.ExternalMemory.destroy(d, move ext)?
+        assert cuda.external.ExternalMemory.raw(ext) != 0u64
+
+        // cuExternalMemoryGetMappedBuffer on a handle exported from a VMM allocation: the driver
+        // answer is not stable across processes — a fresh ctypes process gets INVALID_VALUE (1)
+        // (2026-12-31 probe) while this test binary gets a device pointer. Accept both; when a
+        // pointer comes back prove it is writable, then free it with cuMemFree (cuda.h says the
+        // returned devPtr must be freed with cuMemFree).
+        let mapped: Result<u64, cuda.error.Error> =
+            try cuda.external.ExternalMemory.get_mapped_buffer(d, ext, 0u64, gran)
+        match mapped {
+            .Ok(p) => {
+                assert p != 0u64
+                let src: Vec<u8> = Vec.with_capacity(8u64)
+                for i in 0..8u64 { src.push((0xa0u64 + i).to_u8()) }
+                let dp = cuda.memory.DevicePtr.from_raw(p)
+                cuda.memory.memcpy_htod(d, dp, src.view_of())?
+                let got: Vec<u8> = Vec.filled(8u64, 0u8)
+                cuda.memory.memcpy_dtoh(d, dp, mut got.items.slice_mut(0u64, 8u64))?
+                for i in 0..8u64 {
+                    assert got[i] == src[i]
+                }
+                cuda.error.check(cuda.sys.cuMemFree_v2(d, p))?
+            },
+            .Err(e) => match cuda.error.Error.code(e) {
+                .Some(code) => assert code == 1u32,
+                .None => assert false,
+            },
+        }
+    }
+}

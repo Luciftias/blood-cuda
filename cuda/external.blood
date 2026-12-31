@@ -1,0 +1,72 @@
+/// External memory: `cuImportExternalMemory`, `cuExternalMemoryGetMappedBuffer`,
+/// `cuDestroyExternalMemory`. The descriptor structs carry unions, so they are passed to the
+/// driver as `u64` word arrays (the same encoding `cuda.texture` uses for `CUDA_RESOURCE_DESC`).
+namespace cuda.external;
+
+/// Words in `CUDA_EXTERNAL_MEMORY_HANDLE_DESC` (cuda.h, 104 bytes): word 0 = type (+ padding),
+/// word 1 = `handle` (Win32), word 2 = `name`, word 3 = `size`, word 4 = flags (+ padding),
+/// words 5..12 = `reserved[16]`.
+pub const HANDLE_DESC_WORDS: u64 = 13u64
+
+/// Words in `CUDA_EXTERNAL_MEMORY_BUFFER_DESC` (cuda.h, 24 bytes): word 0 = `offset`,
+/// word 1 = `size`, word 2 = flags (+ padding).
+pub const BUFFER_DESC_WORDS: u64 = 3u64
+
+/// `CUDA_EXTERNAL_MEMORY_HANDLE_DESC` words for an `OPAQUE_WIN32_KMT` handle
+/// (`CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_KMT = 3`) with `flags = 0`. That is the handle
+/// kind `cuda.vmm.export_shareable_handle(.., CU_MEM_HANDLE_TYPE_WIN32_KMT)` produces (a 32-bit
+/// D3DKMT handle).
+pub fn handle_desc_win32_kmt(kmt_handle: u64, size: u64) -> Vec<u64> {
+    let w: Vec<u64> = Vec.filled(HANDLE_DESC_WORDS, 0u64)
+    w[0] = cuda.sys.CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_KMT.to_u64()
+    w[1] = kmt_handle
+    w[3] = size
+    w
+}
+
+/// `CUDA_EXTERNAL_MEMORY_BUFFER_DESC` words: `offset`, `size`, `flags = 0`.
+pub fn buffer_desc(offset: u64, size: u64) -> Vec<u64> {
+    let w: Vec<u64> = Vec.filled(BUFFER_DESC_WORDS, 0u64)
+    w[0] = offset
+    w[1] = size
+    w
+}
+
+/// Owned `CUexternalMemory` (`cuImportExternalMemory` / `cuDestroyExternalMemory`). Linear.
+pub linear struct ExternalMemory {
+    priv raw: u64
+}
+
+/// Raw `CUexternalMemory`.
+pub fn ExternalMemory.raw(e: ExternalMemory) -> u64 { e.raw }
+
+/// `cuImportExternalMemory` from a Win32 KMT handle (see `handle_desc_win32_kmt`).
+pub fn ExternalMemory.import_win32_kmt(d: cuda.sys.Driver, kmt_handle: u64, size: u64)
+    -> ExternalMemory needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let desc: Vec<u64> = handle_desc_win32_kmt(kmt_handle, size)
+    let raw: u64 = 0u64
+    cuda.error.check(cuda.sys.cuImportExternalMemory(d, mut raw, desc.view_of()))?
+    if raw == 0u64 { fail .NullHandle { what: "CUexternalMemory" } }
+    ExternalMemory { raw }
+}
+
+/// `cuExternalMemoryGetMappedBuffer` — maps the buffer described by `offset`/`size` and returns
+/// its device address.
+/// Note: for handles that came from `cuMemExportToShareableHandle` (generic VMM allocations)
+/// this driver answers `CUDA_ERROR_INVALID_VALUE` (1) — ctypes probe 2026-12-31 — and the
+/// imported handle has to be mapped with `cuMemMap` after `cuMemImportFromShareableHandle`
+/// (see `cuda.vmm`). `cuExternalMemoryGetMappedBuffer` is for D3D / NvSciBuf handles.
+pub fn ExternalMemory.get_mapped_buffer(d: cuda.sys.Driver, e: ExternalMemory, offset: u64, size: u64)
+    -> u64 needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let desc: Vec<u64> = buffer_desc(offset, size)
+    let ptr: u64 = 0u64
+    cuda.error.check(cuda.sys.cuExternalMemoryGetMappedBuffer(d, mut ptr, e.raw, desc.view_of()))?
+    ptr
+}
+
+/// `cuDestroyExternalMemory`. Consumes the imported handle.
+pub fn ExternalMemory.destroy(d: cuda.sys.Driver, move e: ExternalMemory)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let ExternalMemory { raw } = move e
+    cuda.error.check(cuda.sys.cuDestroyExternalMemory(d, raw))?
+}

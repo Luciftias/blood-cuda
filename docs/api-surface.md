@@ -274,6 +274,11 @@ pub fn Stream.priority(d: Driver, s: Stream) -> i32 fails { Error }
 pub fn Stream.synchronize(d: Driver, s: Stream) -> () fails { Error }
 pub fn Stream.query(d: Driver, s: Stream) -> bool fails { Error }                        // cuStreamQuery
 pub fn Stream.wait_event(d: Driver, s: Stream, e: Event) -> () fails { Error }
+pub fn Stream.set_sync_policy(d: Driver, s: Stream, policy: u32) -> () fails { Error }  // cuStreamSetAttribute(CU_STREAM_ATTRIBUTE_SYNCHRONIZATION_POLICY)
+pub fn Stream.sync_policy(d: Driver, s: Stream) -> u32 fails { Error }                 // cuStreamGetAttribute; CU_SYNC_POLICY_AUTO..BLOCKING_SYNC = 1..4
+pub fn Stream.write_value32(d: Driver, s: Stream, addr: u64, value: u32, flags: u32) -> () fails { Error }  // cuStreamWriteValue32_v2
+pub fn Stream.wait_value32(d: Driver, s: Stream, addr: u64, value: u32, flags: u32) -> () fails { Error }   // cuStreamWaitValue32_v2 (GEQ/EQ/AND/NOR)
+pub fn Stream.write_value64 / wait_value64(d, s, addr: u64, value: u64, flags: u32) -> () fails { Error }   // 64-bit: NOT_SUPPORTED (801) on driver 582.66 / WDDM
 pub fn Stream.close(d: Driver, move s: Stream) -> () fails { Error }                     // cuStreamDestroy_v2
 pub fn Stream.ref(s: Stream) -> StreamRef
 
@@ -365,15 +370,44 @@ pub fn Linker.complete(d: Driver, move l: Linker) -> LinkedModule fails { Error 
 pub fn Linker.close(d: Driver, move l: Linker) -> () fails { Error }                 // cuLinkDestroy
 ```
 
-### `cuda.graph` (M2), `cuda.texture`, `cuda.surface`, `cuda.external` (M2)
+### `cuda.graph`, `cuda.array`, `cuda.texture`, `cuda.surface`, `cuda.vmm`, `cuda.external` (M2)
 
-- `Graph`: `create`, `add_kernel_node(Graph, KernelInvocation) -> GraphNode`, `nodes`, `edges`,
-  `node_type`, `kernel_node_params`, `debug_dot(path)`, `close`. Mirrors `cust::graph`.
-- `Texture`/`Surface`: `TextureDescriptor`, `ResourceViewDescriptor`, `ResourceDescriptor`,
-  `ResourceType`, `ResourceViewFormat`, `TextureFilterMode`, `TextureAddressingMode` (rust-cuda
-  spelling `Adressing` fixed), `TextureObject.create/.destroy`.
-- `ExternalMemory`: `import`, `mapped_buffer`, `close`.
-- Every function in these modules takes `d: Driver` first, as everywhere else.
+```blood
+linear Graph    // create, add_kernel_node(Graph, KernelInvocation, KernelParams) -> GraphNode, num_nodes,
+                // nodes, debug_dot(path: CStr), instantiate -> GraphExec, close      (cuGraphCreate..cuGraphDestroy)
+linear GraphExec // launch(stream: Option<StreamRef>), close                     (cuGraphLaunch, cuGraphExecDestroy)
+GraphNode       // node_type -> GraphNodeType, kernel_node_params -> KernelNodeParams
+KernelInvocation { func, grid: Grid, block: Block, shared_mem: u32 }
+KernelNodeParams // 72-byte CUDA_KERNEL_NODE_PARAMS readback (func, grid, block, shared_mem, kernel_params, ...)
+
+linear DeviceArray  // cuArray3DCreate_v2 / cuArray3DGetDescriptor_v2 / cuArrayDestroy
+                    // create_2d(width, height, format, num_channels), descriptor -> ArrayDescriptor,
+                    // copy_from_host / copy_to_host (cuMemcpyHtoA_v2 / cuMemcpyAtoH_v2 — INVALID_VALUE (1) on driver 582.66)
+linear TextureObject // create_linear(ptr, size_bytes, format, num_channels), resource_desc, destroy
+linear SurfaceObject // create_array(DeviceArray), resource_desc, destroy
+ResourceDesc { res_type, dev_ptr, format, num_channels, size_bytes, flags }
+linear_resource_desc / array_resource_desc / default_texture_desc / decode_resource_desc   // CUDA_RESOURCE_DESC (18 u64 words) / CUDA_TEXTURE_DESC (13 words)
+
+@derive(Copy, Eq) AllocationProp { kind, requested_handle_types, location_kind, location_id, win32_handle_metadata, alloc_flags, reserved0 }
+AllocationProp.device(device_id: i32, requested_handle_types: u32)
+granularity(d, prop) -> u64                                  // cuMemGetAllocationGranularity (MINIMUM)
+linear MemoryAllocation   // create(d, size, prop), release(d, move a)      (cuMemCreate, cuMemRelease)
+export_shareable_handle(d, a, handle_type) -> u64            // cuMemExportToShareableHandle
+import_shareable_handle(d, os_handle, handle_type) -> MemoryAllocation     // cuMemImportFromShareableHandle
+address_reserve(d, size) -> u64 / address_free(d, ptr, size) // cuMemAddressReserve / cuMemAddressFree
+map(d, ptr, size, handle) / unmap(d, ptr, size)              // cuMemMap / cuMemUnmap
+set_device_access(d, ptr, size, device_id: u32)              // cuMemSetAccess (PROT_READWRITE)
+
+linear ExternalMemory   // import_win32_kmt(d, kmt_handle, size), get_mapped_buffer(d, e, offset, size) -> u64,
+                        // destroy(d, move e)                          (cuImportExternalMemory / cuExternalMemoryGetMappedBuffer / cuDestroyExternalMemory)
+handle_desc_win32_kmt / buffer_desc                           // CUDA_EXTERNAL_MEMORY_HANDLE_DESC (13 u64) / _BUFFER_DESC (3 u64)
+```
+
+- Every function takes `d: Driver` first, as everywhere else.
+- Union-carrying and pointer-heavy CUDA structs (`CUDA_RESOURCE_DESC`, `CUDA_TEXTURE_DESC`,
+  `CUDA_EXTERNAL_MEMORY_*_DESC`, `CUstreamAttrValue`) are passed as `u64` word arrays; `@repr(C)`
+  structs exist in `cuda.sys` only where the driver takes them by pointer with a fixed scalar
+  layout (`CUDA_KERNEL_NODE_PARAMS`, `CUDA_ARRAY3D_DESCRIPTOR`, `CUDA_MEMCPY2D`, `CUmemAllocationProp`).
 
 ## `cuda.blas`
 
