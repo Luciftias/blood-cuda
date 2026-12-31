@@ -269,3 +269,166 @@ test "M2: cuGraphDebugDotPrint wrote a dot file" {
         assert text.contains("digraph")
     }
 }
+
+priv const TEX_PTX: str = """
+.version 8.8
+.target sm_61
+.address_size 64
+
+.visible .entry tex_fetch(
+    .param .u64 tex_handle,
+    .param .u64 out_ptr,
+    .param .u32 idx
+)
+{
+    .reg .f32 %f<9>;
+    .reg .b32 %r<4>;
+    .reg .b64 %rd<4>;
+
+    ld.param.u64 %rd1, [tex_handle];
+    ld.param.u64 %rd2, [out_ptr];
+    ld.param.u32 %r1, [idx];
+    tex.1d.v4.f32.s32 {%f1, %f2, %f3, %f4}, [%rd1, {%r1}];
+    cvta.to.global.u64 %rd3, %rd2;
+    st.global.f32 [%rd3], %f1;
+    add.u32 %r2, %r1, 1;
+    tex.1d.v4.f32.s32 {%f5, %f6, %f7, %f8}, [%rd1, {%r2}];
+    st.global.f32 [%rd3+4], %f5;
+    ret;
+}
+"""
+
+priv const SURF_PTX: str = """
+.version 8.8
+.target sm_61
+.address_size 64
+
+.visible .entry surf_rw(
+    .param .u64 surf_handle,
+    .param .u64 out_ptr,
+    .param .u32 val
+)
+{
+    .reg .b32 %r<6>;
+    .reg .b64 %rd<4>;
+
+    ld.param.u64 %rd1, [surf_handle];
+    ld.param.u64 %rd2, [out_ptr];
+    ld.param.u32 %r1, [val];
+    mov.u32 %r2, 0;
+    sust.b.2d.b32.trap [%rd1, {%r2, %r2}], {%r1};
+    suld.b.2d.b32.trap {%r3}, [%rd1, {%r2, %r2}];
+    cvta.to.global.u64 %rd3, %rd2;
+    st.global.u32 [%rd3], %r3;
+    ret;
+}
+"""
+
+test "M2: a kernel fetches a texture object (tex.1d integer index, tex1Dfetch semantics)" {
+    provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let n: u64 = 64u64
+        let xs: Vec<f32> = Vec.with_capacity(n)
+        for i in 0..n { xs.push(i.to_f32()) }
+        let buf = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+        defer cuda.memory.DeviceBuffer.free(d, move buf)?
+        cuda.memory.copy_htod_f32(d, buf.ptr(), xs.view_of())?
+
+        let tex = cuda.texture.TextureObject.create_linear(d, buf.ptr(), 256u64, cuda.sys.CU_AD_FORMAT_FLOAT, 1u32)?
+        defer cuda.texture.TextureObject.destroy(d, move tex)?
+
+        let m = cuda.module.Module.from_ptx(d, TEX_PTX)?
+        defer cuda.module.Module.unload(d, move m)?
+        let f = cuda.module.Module.function(d, m, c"tex_fetch")?
+
+        let out = cuda.memory.DeviceBuffer.zeroed<f32>(d, 2u64)?
+        defer cuda.memory.DeviceBuffer.free(d, move out)?
+
+        let params = cuda.function.KernelParams.new(d)?
+        defer cuda.function.KernelParams.close(d, move params)?
+        cuda.function.KernelParams.push_u64(mut params, cuda.texture.TextureObject.raw(tex))?
+        cuda.function.KernelParams.push_device_ptr(mut params, out.ptr())?
+        cuda.function.KernelParams.push_u32(mut params, 41u32)?
+
+        cuda.function.Function.launch(d, f, cuda.function.Grid.x(1u32), cuda.function.Block.x(1u32), 0u32, .None, params)?
+        cuda.context.Context.synchronize(d)?
+
+        let got: Vec<f32> = Vec.filled(2u64, -1.0f32)
+        cuda.memory.copy_dtoh_f32(d, out.ptr(), mut got.items.slice_mut(0u64, 2u64))?
+        assert got[0] == 41.0f32
+        assert got[1] == 42.0f32
+    }
+}
+
+test "M2: a kernel writes and reads a surface object (sust/suld) and the array holds the value" {
+    provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let arr = cuda.array.DeviceArray.create_2d(d, 4u64, 4u64, cuda.sys.CU_AD_FORMAT_UNSIGNED_INT32, 1u32)?
+        defer cuda.array.DeviceArray.destroy(d, move arr)?
+        let surf = cuda.surface.SurfaceObject.create_array(d, arr)?
+        defer cuda.surface.SurfaceObject.destroy(d, move surf)?
+
+        let m = cuda.module.Module.from_ptx(d, SURF_PTX)?
+        defer cuda.module.Module.unload(d, move m)?
+        let f = cuda.module.Module.function(d, m, c"surf_rw")?
+
+        let out = cuda.memory.DeviceBuffer.zeroed<u32>(d, 1u64)?
+        defer cuda.memory.DeviceBuffer.free(d, move out)?
+
+        let params = cuda.function.KernelParams.new(d)?
+        defer cuda.function.KernelParams.close(d, move params)?
+        cuda.function.KernelParams.push_u64(mut params, cuda.surface.SurfaceObject.raw(surf))?
+        cuda.function.KernelParams.push_device_ptr(mut params, out.ptr())?
+        cuda.function.KernelParams.push_u32(mut params, 0xCAFEBABEu32)?
+
+        cuda.function.Function.launch(d, f, cuda.function.Grid.x(1u32), cuda.function.Block.x(1u32), 0u32, .None, params)?
+        cuda.context.Context.synchronize(d)?
+
+        let got: Vec<u32> = Vec.filled(1u64, 0u32)
+        cuda.memory.copy_dtoh_u32(d, out.ptr(), mut got.items.slice_mut(0u64, 1u64))?
+        assert got[0] == 0xCAFEBABEu32
+
+        // the store reached element (0,0) of the 4x4 array: copy array -> device staging -> host
+        let staging = cuda.memory.DeviceBuffer.zeroed<u32>(d, 16u64)?
+        defer cuda.memory.DeviceBuffer.free(d, move staging)?
+        let from_arr = cuda.memory.Memcpy2D {
+            src_x_in_bytes: 0u64,
+            src_y: 0u64,
+            src_memory_type: cuda.sys.CU_MEMORYTYPE_ARRAY,
+            src_host: 0u64,
+            src_device: 0u64,
+            src_array: cuda.array.DeviceArray.raw(arr),
+            src_pitch: 0u64,
+            dst_x_in_bytes: 0u64,
+            dst_y: 0u64,
+            dst_memory_type: cuda.sys.CU_MEMORYTYPE_DEVICE,
+            dst_host: 0u64,
+            dst_device: staging.ptr().raw(),
+            dst_array: 0u64,
+            dst_pitch: 16u64,
+            width_in_bytes: 16u64,
+            height: 4u64,
+        }
+        cuda.memory.memcpy_2d(d, from_arr)?
+        let arrgot: Vec<u32> = Vec.filled(16u64, 0u32)
+        cuda.memory.copy_dtoh_u32(d, staging.ptr(), mut arrgot.items.slice_mut(0u64, 16u64))?
+        assert arrgot[0] == 0xCAFEBABEu32
+        assert arrgot[1] == 0u32
+    }
+}

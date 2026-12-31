@@ -72,6 +72,20 @@ M2 probes (same day): `cuArray3DCreate_v2` / `cuArray3DGetDescriptor_v2` / `cuAr
 A graph with one kernel node (`sum`) instantiated, launched and produced exact results;
 `cuGraphDebugDotPrint` wrote a dot file. 5 live tests in `cuda/m2_tests.blood` cover it.
 
+M2 part 2 probes (same day): NVRTC 12.9 compiles `tex1D<float>` / `tex1Dfetch<float>` /
+`surf2Dwrite<unsigned int>` / `surf2Dread<unsigned int>` to `tex.1d.v4.f32.f32`,
+`tex.1d.v4.f32.s32`, `sust.b.2d.b32` and `suld.b.2d.b32` — needs `--include-path=` pointing at
+the `cuda_runtime.h` headers from the `nvidia-cuda-runtime-cu12` wheel
+(`%USERPROFILE%\cuda-libs\cudart-12.9\include`, 99 headers, DLL `cudart64_12.dll`).
+On the GTX 1060: **`tex.1d.v4.f32.f32` (float coordinate, `tex1D`) returned `0.0` for every
+coordinate** (`0.5`, `42.5`, `63.5`, normalised, with/without linear filter and normalisation
+flags) while **`tex.1d.v4.f32.s32` (`tex1Dfetch`) returns the texels**, and the surface path
+works: `cuSurfObjectCreate` over a 4×4 `UNSIGNED_INT32` array, kernel writes `0xCAFEBABE` with
+`sust` at (0,0) and reads it back with `suld`; a 2D array→host copy shows the value in the array.
+**PTX `.reg .f32 %f<N>` is 0-based**: `%f<8>` does not include `%f8` and `cuModuleLoadData`
+answers 218 (`CUDA_ERROR_INVALID_PTX`); `%f<9>` loads. 2 more live tests (7 total in
+`cuda/m2_tests.blood`).
+
 NVRTC 12.9 probe (same day, `nvrtc64_120_0.dll` from the cu12 wheel): loading only the NVRTC DLL
 from its folder makes `nvrtcCompileProgram` return **7** (`NVRTC_ERROR_BUILTIN_OPERATION_FAILURE`);
 preloading `nvrtc-builtins64_129.dll` (same folder, full path) or `add_dll_directory` fixes it.

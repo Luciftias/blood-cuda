@@ -1,0 +1,28 @@
+// Written for Blood CUDA (M2). Verified first through NVRTC 12.9: the CUDA C
+//   __global__ void surf_rw(cudaSurfaceObject_t s, unsigned int* out, unsigned int v) {
+//       surf2Dwrite<unsigned int>(v, s, 0, 0); out[0] = surf2Dread<unsigned int>(s, 0, 0); }
+// compiles to exactly these sust/suld instructions under compute_61/sm_61.
+// The surface handle is a .u64 kernel parameter (CUsurfObject from cuSurfObjectCreate).
+.version 8.8
+.target sm_61
+.address_size 64
+
+.visible .entry surf_rw(
+    .param .u64 surf_handle,
+    .param .u64 out_ptr,
+    .param .u32 val
+)
+{
+    .reg .b32 %r<6>;
+    .reg .b64 %rd<4>;
+
+    ld.param.u64 %rd1, [surf_handle];
+    ld.param.u64 %rd2, [out_ptr];
+    ld.param.u32 %r1, [val];
+    mov.u32 %r2, 0;
+    sust.b.2d.b32.trap [%rd1, {%r2, %r2}], {%r1};
+    suld.b.2d.b32.trap {%r3}, [%rd1, {%r2, %r2}];
+    cvta.to.global.u64 %rd3, %rd2;
+    st.global.u32 [%rd3], %r3;
+    ret;
+}

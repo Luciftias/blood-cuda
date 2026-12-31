@@ -13,7 +13,7 @@ package; other workspace members appear when their milestone starts.
 | M0 | Toolchain + scaffold + launch spike + live driver smoke test | ☑ done 2026-12-31 |
 | M1 | `cuda` core driver API (cust core) | ☑ core done 2026-12-31 (see as-built notes) |
 | M3 | `cuda.ptx` + `cuda.nvrtc` + kernel fixtures *(part of the MVP)* | ☑ done 2026-12-31 — **MVP complete** |
-| M2 | `cuda` remaining driver surface (legacy ctx, graph, texture, surface, array, external) | ◐ part 1 done 2026-12-31 — graphs, arrays, texture/surface objects, legacy ctx; kernel tex/surf access, external memory, `Stream.add_callback` open |
+| M2 | `cuda` remaining driver surface (legacy ctx, graph, texture, surface, array, external) | ◐ parts 1–2 done 2026-12-31 — graphs, arrays, texture/surface objects (host + kernel side), legacy ctx; external memory, `Stream.add_callback`, stream attributes open |
 | M4 | `cuda.runtime` (cudart 12.9) | ☐ |
 | M5 | `cuda.blas` (blastoff, cuBLAS 12.9) | ☐ |
 | M6 | `cuda.fft` *(optional)* | ☐ |
@@ -253,10 +253,27 @@ Tests: 5 new (`cuda/m2_tests.blood`) → cuda 15, workspace 34.
   `decode_resource_desc`); the texture/surface resource-desc round-trip tests prove the offsets
   used (linear: devPtr word 1, format|channels word 2, size word 3; array: handle word 1; flags
   word 17).
-- **Still open in M2**: kernel-side texture/surface access (a PTX `tex`/`surf` fixture),
-  `cuda.external` (`cuImportExternalMemory` family — expected to fail on WDDM, needs a probe),
-  `Stream.add_callback` (needs a root `@c_fn` callback export + `allow_callbacks`), stream
-  attributes, `cuStreamBatchMemOp`.
+- **M2 part 2 — kernel-side texture/surface access** (`cuda/m2_tests.blood`, 2 more tests → cuda 17,
+  workspace 36): `cuda/fixtures/tex_fetch_sm61.ptx` (`tex_fetch(tex_handle, out, idx)` →
+  `tex.1d.v4.f32.s32`, i.e. CUDA's `tex1Dfetch<float>(t, idx)` and `idx + 1`) and
+  `cuda/fixtures/surf_rw_sm61.ptx` (`surf_rw(surf_handle, out, val)` → `sust.b.2d.b32.trap` +
+  `suld.b.2d.b32.trap`). Both were generated first with NVRTC 12.9 from the equivalent CUDA C
+  (`--gpu-architecture=compute_61 --include-path=<cudart-12.9>/include`, needs `cuda_runtime.h`)
+  and then trimmed by hand to the same instructions. Texture test: linear f32 buffer `0..63`,
+  `TextureObject.create_linear`, kernel fetches index 41 → `41.0` and `42.0`.
+  Surface test: 4×4 `UNSIGNED_INT32` array, `SurfaceObject.create_array`, kernel `sust`s
+  `0xCAFEBABE` at (0,0), reads it back through `suld` **and** through a 2D array → device copy.
+- **Findings from part 2** (all ctypes-probed, then asserted): the float-coordinate texture
+  instruction `tex.1d.v4.f32.f32` returned `0.0` for every coordinate tested (`0.5`, `42.5`,
+  `63.5`, normalised `42.5/64`, all filter/flag combinations tried) on driver 582.66 / GTX 1060,
+  while the integer form `tex.1d.v4.f32.s32` (`tex1Dfetch`) returns the right texels — the
+  fixture uses the integer form. PTX `.reg .f32 %f<N>` is **0-based** (`%f0..%f<N-1>`):
+  `.reg .f32 %f<8>` with `%f1..%f8` is rejected by `cuModuleLoadData` with 218
+  (`CUDA_ERROR_INVALID_PTX`), `%f<9>` loads. `cuda/fixtures/README.md` carries both fixture
+  hashes.
+- **Still open in M2**: `cuda.external` (`cuImportExternalMemory` family — expected to fail on
+  WDDM, needs a probe), `Stream.add_callback` (needs a root `@c_fn` callback export +
+  `allow_callbacks`), stream attributes, `cuStreamBatchMemOp`.
 
 ## M4 — `cuda.runtime`
 

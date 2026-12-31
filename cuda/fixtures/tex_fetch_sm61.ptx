@@ -1,0 +1,35 @@
+// Written for Blood CUDA (M2): integer-coordinate texture fetch (CUDA's tex1Dfetch<float>).
+// Verified first through NVRTC 12.9: the CUDA C
+//   __global__ void tex_fetch(cudaTextureObject_t t, float* out, unsigned int i) {
+//       out[0] = tex1Dfetch<float>(t, i); out[1] = tex1Dfetch<float>(t, i + 1); }
+// compiles to these `tex.1d.v4.f32.s32` instructions under compute_61/sm_61.
+// The texture handle is a .u64 kernel parameter (CUtexObject from cuTexObjectCreate).
+// Note: the float-coordinate form `tex.1d.v4.f32.f32` returned 0.0 for every coordinate on
+// driver 582.66 / GTX 1060 (see docs/environment.md, M2 probes); the integer form works.
+// Note: PTX `.reg .f32 %f<N>` provides %f0..%f<N-1> — `%f<8>` does not include `%f8`
+// (cuModuleLoadData answers 218 = CUDA_ERROR_INVALID_PTX); `%f<9>` is the minimum here.
+.version 8.8
+.target sm_61
+.address_size 64
+
+.visible .entry tex_fetch(
+    .param .u64 tex_handle,
+    .param .u64 out_ptr,
+    .param .u32 idx
+)
+{
+    .reg .f32 %f<9>;
+    .reg .b32 %r<4>;
+    .reg .b64 %rd<4>;
+
+    ld.param.u64 %rd1, [tex_handle];
+    ld.param.u64 %rd2, [out_ptr];
+    ld.param.u32 %r1, [idx];
+    tex.1d.v4.f32.s32 {%f1, %f2, %f3, %f4}, [%rd1, {%r1}];
+    cvta.to.global.u64 %rd3, %rd2;
+    st.global.f32 [%rd3], %f1;
+    add.u32 %r2, %r1, 1;
+    tex.1d.v4.f32.s32 {%f5, %f6, %f7, %f8}, [%rd1, {%r2}];
+    st.global.f32 [%rd3+4], %f5;
+    ret;
+}
