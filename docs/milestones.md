@@ -13,7 +13,7 @@ package; other workspace members appear when their milestone starts.
 | M0 | Toolchain + scaffold + launch spike + live driver smoke test | ☑ done 2026-12-31 |
 | M1 | `cuda` core driver API (cust core) | ☑ core done 2026-12-31 (see as-built notes) |
 | M3 | `cuda.ptx` + `cuda.nvrtc` + kernel fixtures *(part of the MVP)* | ☑ done 2026-12-31 — **MVP complete** |
-| M2 | `cuda` remaining driver surface (legacy ctx, graph, texture, surface, array, external) | ◐ parts 1–3 done 2026-12-31 — graphs, arrays, texture/surface objects (host + kernel side), legacy ctx, stream attributes + write/wait value32, VMM + external memory; `Stream.add_callback`, `cuStreamBatchMemOp`, external semaphores open |
+| M2 | `cuda` remaining driver surface (legacy ctx, graph, texture, surface, array, external) | ✅ part 1–4 done 2026-12-31 — graphs, arrays, texture/surface (host + kernel side), legacy ctx, stream attributes + write/wait value32, VMM + external memory, `Stream.add_callback` (real `@c_fn`), `Stream.batch_mem_op`, external semaphores (import only: 999/1); open: 64-bit batch entries (driver 801), `cuMemGetHandleForAddressRange`, live external-semaphore round-trip |
 | M4 | `cuda.runtime` (cudart 12.9) | ☐ |
 | M5 | `cuda.blas` (blastoff, cuBLAS 12.9) | ☐ |
 | M6 | `cuda.fft` *(optional)* | ☐ |
@@ -297,10 +297,40 @@ Tests: 5 new (`cuda/m2_tests.blood`) → cuda 15, workspace 34.
     binary gets a usable device pointer (`0x204000000`, `cuMemFree_v2` frees it); the test accepts
     either outcome and proves the pointer writable when it arrives (cuda.h: the generic route for
     VMM-exported handles is `cuMemImportFromShareableHandle` + `cuMemMap`).
-- **Still open in M2**: `Stream.add_callback` (needs a root `@c_fn` callback export +
-  `allow_callbacks`), `cuStreamBatchMemOp` (v2 batch op with `CUstreamBatchMemOpParams`
-  (48-byte union) — the single-op forms are done), `cuMemGetHandleForAddressRange` /
-  `cuMemRetainAllocationHandle`, `cuMemAdvise` on VMM ranges, external semaphores.
+- **M2 part 4 — host callbacks, batched stream memory ops, external semaphores**
+  (`cuda/stream.blood`, `cuda/external.blood`; 3 more tests → cuda 23, workspace 42).
+  `sys_gen.blood` → 131 symbols / 155 ops (`cuStreamAddCallback`, `cuStreamBatchMemOp_v2`,
+  `cuImportExternalSemaphore`, `cuDestroyExternalSemaphore`,
+  `cuSignalExternalSemaphoresAsync`, `cuWaitExternalSemaphoresAsync`, plus `CU_STREAM_MEM_OP_*`,
+  `CU_STREAM_MEMORY_BARRIER_TYPE_*`, `CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_*`).
+  - **`Stream.add_callback`** (`cuStreamAddCallback`): a real Blood `@c_fn("blood_cuda_stream_cb")`
+    export (`cuda.stream.stream_callback`) whose address comes from
+    `std.ffi.CFn.raw(StreamCb.stream_cb())` (`pub shareable extern service StreamCb` with
+    `@c_symbol("blood_cuda_stream_cb")`); `cuda/package.blood` `ffi.symbols` now admits
+    `blood_cuda_stream_cb` (and the test-only `CreateSemaphoreW` / `CloseHandle`). The callback
+    cannot `need` `std.Unsafe` (an `@export` may only need `extern service`s — `blood check`
+    refuses it), so it `provide { std.Unsafe }`s inside its own body and writes the `CUresult`
+    into the `u32` at `user_data`. Live test: `0xff`-filled `LockedBuffer` → callback → `0`
+    (`CUDA_SUCCESS`) after `Stream.synchronize`; a second callback queued behind a
+    `write_value32` sees the write landed (`7`) and overwrites the status word; `user_data = 0`
+    is accepted.
+  - **`Stream.batch_mem_op`** (`cuStreamBatchMemOp_v2`): `BatchOps` builder over concatenated
+    6-word (48-byte `pad[6]`) `CUstreamBatchMemOpParams` entries — `new`, `write32`, `wait32`,
+    `barrier_gpu` (operation `6 | flags << 32` per the union, verified by ctypes: flags in the
+    high 32 bits of word 0), `count`. Live test: write `0xabcd` + EQ-wait + GPU barrier in one
+    batch → readback exact; raw 64-bit entry (op 5) → **801 NOT_SUPPORTED**; unknown op 9 → **1**.
+  - **`cuda.external.Semaphore`** (`cuImportExternalSemaphore` / `cuDestroyExternalSemaphore` /
+    `signal_async` / `wait_async`; `CUDA_EXTERNAL_SEMAPHORE_HANDLE_DESC` 12 `u64` words,
+    `_SIGNAL_PARAMS` / `_WAIT_PARAMS` 18 words = 144 bytes, `sizeof` confirmed by ctypes).
+    **Finding: there is no in-process way to obtain a valid external-semaphore handle here** —
+    a `CreateSemaphoreW` NT handle (OPAQUE_WIN32 = 2) answers `CUDA_ERROR_UNKNOWN` (999), the KMT
+    kind (3) answers `INVALID_VALUE` (1), a zero desc answers 1 (asserted); a D3D12 fence would
+    need a D3D12 device, which this harness does not create. `signal_async` / `wait_async` build
+    the single-element handle/params arrays and are compile-checked only (notified as an open
+    risk, not hidden).
+- **Still open in M2**: `cuStreamBatchMemOp` 64-bit entries (driver 801), `cuMemGetHandleForAddressRange`,
+  `cuMemRetainAllocationHandle`, `cuMemAdvise` on VMM ranges, a live external-semaphore round-trip
+  (needs a D3D12 fence or a CUDA-exported semaphore handle).
 
 ## M4 — `cuda.runtime`
 

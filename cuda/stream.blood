@@ -1,7 +1,8 @@
 /// Streams: `cuStreamCreateWithPriority`, `cuStreamDestroy_v2`, `cuStreamSynchronize`,
 /// `cuStreamQuery`, `cuStreamWaitEvent`, `cuStreamGetFlags`, `cuStreamGetPriority`,
 /// `cuStreamSetAttribute` / `cuStreamGetAttribute` (sync policy), `cuStreamWriteValue32_v2` /
-/// `cuStreamWaitValue32_v2` (and the 64-bit forms, NOT_SUPPORTED on this driver).
+/// `cuStreamWaitValue32_v2` (and the 64-bit forms, NOT_SUPPORTED on this driver),
+/// `cuStreamAddCallback` (host callback), `cuStreamBatchMemOp_v2` (`BatchOps`).
 namespace cuda.stream;
 
 /// `CUstream_flags` bits (cuda.h `CUstream_flags_enum`).
@@ -157,4 +158,101 @@ pub fn Stream.write_value64(d: cuda.sys.Driver, s: Stream, addr: u64, value: u64
 pub fn Stream.wait_value64(d: cuda.sys.Driver, s: Stream, addr: u64, value: u64, flags: u32)
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
     cuda.error.check(cuda.sys.cuStreamWaitValue64_v2(d, s.raw, addr, value, flags))?
+}
+
+// ---- host callbacks (`cuStreamAddCallback`) ----
+
+/// `cuStreamAddCallback` callback address (`@c_symbol` over our own `@c_fn` export below).
+pub shareable extern service StreamCb {
+    @c_symbol("blood_cuda_stream_cb")
+    fn stream_cb() -> std.ffi.CFn<fn(u64, i32, u64)>
+}
+
+/// The `cuStreamAddCallback` callback (C symbol `blood_cuda_stream_cb`): writes `status` (the
+/// `CUresult`) into the `u32` at `user_data` when the pointer is non-null, otherwise does
+/// nothing. Runs on a driver thread after everything queued before it has completed, so
+/// `user_data` must be host memory that outlives the stream synchronisation (a
+/// `cuda.memory.LockedBuffer` is the safe choice).
+@c_fn("blood_cuda_stream_cb")
+pub fn stream_callback(_stream: u64, status: i32, user_data: u64) {
+    provide { std.Unsafe } {
+        if user_data != 0u64 {
+            let p = std.ffi.MutPtr<u32>.from_raw(user_data)
+            p.write(status.to_u32())
+        }
+    }
+}
+
+/// `cuStreamAddCallback` (flags = 0) — enqueues `stream_callback` in the stream, passing
+/// `user_data` through (host address, or `0`). `Stream.synchronize` returns only after the
+/// callback has run.
+pub fn Stream.add_callback(d: cuda.sys.Driver, s: Stream, user_data: u64) -> ()
+    needs { cuda.sys.CuCall, StreamCb } fails { cuda.error.Error } {
+    let cb = std.ffi.CFn.raw(StreamCb.stream_cb())
+    cuda.error.check(cuda.sys.cuStreamAddCallback(d, s.raw, cb, user_data, 0u32))?
+}
+
+// ---- batched stream memory operations (`cuStreamBatchMemOp_v2`) ----
+
+/// Words per `CUstreamBatchMemOpParams` entry: the union is 48 bytes (`pad[6]`).
+/// Word 0: `operation` (low 32 bits) — barriers put `flags` in the high 32 bits;
+/// word 1: `address`; word 2: `value` (u32 in the low bits) / `value64`;
+/// word 3: `flags` (low 32 bits); word 4: `alias`; word 5: padding.
+pub const BATCH_MEM_OP_WORDS: u64 = 6u64
+
+/// A batch of stream memory operations (`CUstreamBatchMemOpParams[]`). Build with
+/// `BatchOps.new()` plus `write32` / `wait32` / `barrier_gpu`, then submit with
+/// `Stream.batch_mem_op`.
+pub struct BatchOps {
+    priv words: Vec<u64>
+}
+
+/// Empty batch.
+pub fn BatchOps.new() -> BatchOps {
+    let w: Vec<u64> = []
+    BatchOps { words: w }
+}
+
+/// Number of operations in the batch.
+pub fn BatchOps.count(b: BatchOps) -> u32 { (b.words.len() / BATCH_MEM_OP_WORDS).to_u32() }
+
+priv fn batch_push(mut b: BatchOps, op: u32, addr: u64, value: u64, flags: u32) {
+    b.words.push(op.to_u64())
+    b.words.push(addr)
+    b.words.push(value)
+    b.words.push(flags.to_u64())
+    b.words.push(0u64)
+    b.words.push(0u64)
+}
+
+/// Appends `CU_STREAM_MEM_OP_WRITE_VALUE_32`: write `value` to the device address `addr`.
+pub fn BatchOps.write32(mut b: BatchOps, addr: u64, value: u32, flags: u32) {
+    batch_push(mut b, cuda.sys.CU_STREAM_MEM_OP_WRITE_VALUE_32, addr, value.to_u64(), flags)
+}
+
+/// Appends `CU_STREAM_MEM_OP_WAIT_VALUE_32`: wait until `addr` satisfies `flags` against `value`.
+pub fn BatchOps.wait32(mut b: BatchOps, addr: u64, value: u32, flags: u32) {
+    batch_push(mut b, cuda.sys.CU_STREAM_MEM_OP_WAIT_VALUE_32, addr, value.to_u64(), flags)
+}
+
+/// Appends `CU_STREAM_MEM_OP_BARRIER` scoped to the GPU (`CU_STREAM_MEMORY_BARRIER_TYPE_GPU`).
+pub fn BatchOps.barrier_gpu(mut b: BatchOps) {
+    let op: u64 = cuda.sys.CU_STREAM_MEM_OP_BARRIER.to_u64()
+        | (cuda.sys.CU_STREAM_MEMORY_BARRIER_TYPE_GPU.to_u64() << 32u64)
+    b.words.push(op)
+    b.words.push(0u64)
+    b.words.push(0u64)
+    b.words.push(0u64)
+    b.words.push(0u64)
+    b.words.push(0u64)
+}
+
+/// `cuStreamBatchMemOp_v2` (flags = 0).
+/// Note: entries for the 64-bit operations (`CU_STREAM_MEM_OP_WRITE_VALUE_64` (5),
+/// `CU_STREAM_MEM_OP_WAIT_VALUE_64` (4)) answer `CUDA_ERROR_NOT_SUPPORTED` (801) on the GTX 1060 /
+/// WDDM driver 582.66, exactly like `write_value64` / `wait_value64`; an unknown operation
+/// answers `CUDA_ERROR_INVALID_VALUE` (1) (ctypes probes 2026-12-31).
+pub fn Stream.batch_mem_op(d: cuda.sys.Driver, s: Stream, b: BatchOps, flags: u32) -> ()
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    cuda.error.check(cuda.sys.cuStreamBatchMemOp_v2(d, s.raw, b.count(), b.words.view_of(), flags))?
 }

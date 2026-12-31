@@ -135,6 +135,12 @@ pub shareable extern service CuCall {
     @indirect priv fn cuImportExternalMemory(fp: u64, mut ext_mem: u64, @ptr desc: [u64]) -> i32;
     @indirect priv fn cuDestroyExternalMemory(fp: u64, ext_mem: u64) -> i32;
     @indirect priv fn cuExternalMemoryGetMappedBuffer(fp: u64, mut dev_ptr: u64, ext_mem: u64, @ptr buf_desc: [u64]) -> i32;
+    @indirect priv fn cuStreamAddCallback(fp: u64, stream: u64, callback: u64, user_data: u64, flags: u32) -> i32;
+    @indirect priv fn cuStreamBatchMemOp_v2(fp: u64, stream: u64, count: u32, @ptr params: [u64], flags: u32) -> i32;
+    @indirect priv fn cuImportExternalSemaphore(fp: u64, mut ext_sem: u64, @ptr desc: [u64]) -> i32;
+    @indirect priv fn cuDestroyExternalSemaphore(fp: u64, ext_sem: u64) -> i32;
+    @indirect priv fn cuSignalExternalSemaphoresAsync(fp: u64, @ptr ext_sems: [u64], @ptr params: [u64], num: u32, stream: u64) -> i32;
+    @indirect priv fn cuWaitExternalSemaphoresAsync(fp: u64, @ptr ext_sems: [u64], @ptr params: [u64], num: u32, stream: u64) -> i32;
     @indirect priv fn cuMemcpyHtoD_v2_u16(fp: u64, dst: u64, @ptr src: [u16], bytes: u64) -> i32;
     @indirect priv fn cuMemcpyHtoD_v2_u32(fp: u64, dst: u64, @ptr src: [u32], bytes: u64) -> i32;
     @indirect priv fn cuMemcpyHtoD_v2_u64(fp: u64, dst: u64, @ptr src: [u64], bytes: u64) -> i32;
@@ -289,6 +295,12 @@ pub struct Symbols {
     priv cuImportExternalMemory: u64
     priv cuDestroyExternalMemory: u64
     priv cuExternalMemoryGetMappedBuffer: u64
+    priv cuStreamAddCallback: u64
+    priv cuStreamBatchMemOp_v2: u64
+    priv cuImportExternalSemaphore: u64
+    priv cuDestroyExternalSemaphore: u64
+    priv cuSignalExternalSemaphoresAsync: u64
+    priv cuWaitExternalSemaphoresAsync: u64
 }
 
 // ---- raw call helpers: one per op, inside this namespace, result returned unchecked ----
@@ -667,6 +679,24 @@ pub fn cuDestroyExternalMemory(d: Driver, ext_mem: u64) -> i32 needs { CuCall } 
 pub fn cuExternalMemoryGetMappedBuffer(d: Driver, mut dev_ptr: u64, ext_mem: u64, buf_desc: [u64]) -> i32 needs { CuCall } {
     CuCall.cuExternalMemoryGetMappedBuffer(d.syms.cuExternalMemoryGetMappedBuffer, mut dev_ptr, ext_mem, buf_desc)
 }
+pub fn cuStreamAddCallback(d: Driver, stream: u64, callback: u64, user_data: u64, flags: u32) -> i32 needs { CuCall } {
+    CuCall.cuStreamAddCallback(d.syms.cuStreamAddCallback, stream, callback, user_data, flags)
+}
+pub fn cuStreamBatchMemOp_v2(d: Driver, stream: u64, count: u32, params: [u64], flags: u32) -> i32 needs { CuCall } {
+    CuCall.cuStreamBatchMemOp_v2(d.syms.cuStreamBatchMemOp_v2, stream, count, params, flags)
+}
+pub fn cuImportExternalSemaphore(d: Driver, mut ext_sem: u64, desc: [u64]) -> i32 needs { CuCall } {
+    CuCall.cuImportExternalSemaphore(d.syms.cuImportExternalSemaphore, mut ext_sem, desc)
+}
+pub fn cuDestroyExternalSemaphore(d: Driver, ext_sem: u64) -> i32 needs { CuCall } {
+    CuCall.cuDestroyExternalSemaphore(d.syms.cuDestroyExternalSemaphore, ext_sem)
+}
+pub fn cuSignalExternalSemaphoresAsync(d: Driver, ext_sems: [u64], params: [u64], num: u32, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuSignalExternalSemaphoresAsync(d.syms.cuSignalExternalSemaphoresAsync, ext_sems, params, num, stream)
+}
+pub fn cuWaitExternalSemaphoresAsync(d: Driver, ext_sems: [u64], params: [u64], num: u32, stream: u64) -> i32 needs { CuCall } {
+    CuCall.cuWaitExternalSemaphoresAsync(d.syms.cuWaitExternalSemaphoresAsync, ext_sems, params, num, stream)
+}
 pub fn cuMemcpyHtoD_v2_u16(d: Driver, dst: u64, src: [u16], bytes: u64) -> i32 needs { CuCall } {
     CuCall.cuMemcpyHtoD_v2_u16(d.syms.cuMemcpyHtoD_v2, dst, src, bytes)
 }
@@ -869,6 +899,12 @@ pub fn resolve_symbols(hmod: u64) -> Symbols needs { WinKernel } fails { cuda.er
         cuImportExternalMemory: require_sym(hmod, c"cuImportExternalMemory", "cuImportExternalMemory")?
         cuDestroyExternalMemory: require_sym(hmod, c"cuDestroyExternalMemory", "cuDestroyExternalMemory")?
         cuExternalMemoryGetMappedBuffer: require_sym(hmod, c"cuExternalMemoryGetMappedBuffer", "cuExternalMemoryGetMappedBuffer")?
+        cuStreamAddCallback: require_sym(hmod, c"cuStreamAddCallback", "cuStreamAddCallback")?
+        cuStreamBatchMemOp_v2: require_sym(hmod, c"cuStreamBatchMemOp_v2", "cuStreamBatchMemOp_v2")?
+        cuImportExternalSemaphore: require_sym(hmod, c"cuImportExternalSemaphore", "cuImportExternalSemaphore")?
+        cuDestroyExternalSemaphore: require_sym(hmod, c"cuDestroyExternalSemaphore", "cuDestroyExternalSemaphore")?
+        cuSignalExternalSemaphoresAsync: require_sym(hmod, c"cuSignalExternalSemaphoresAsync", "cuSignalExternalSemaphoresAsync")?
+        cuWaitExternalSemaphoresAsync: require_sym(hmod, c"cuWaitExternalSemaphoresAsync", "cuWaitExternalSemaphoresAsync")?
     }
 }
 
@@ -1076,4 +1112,22 @@ pub const CU_STREAM_WAIT_VALUE_NOR: u32 = 3u32
 pub const CU_STREAM_WAIT_VALUE_FLUSH: u32 = 1073741824u32
 pub const CU_STREAM_WRITE_VALUE_DEFAULT: u32 = 0u32
 pub const CU_STREAM_WRITE_VALUE_NO_MEMORY_BARRIER: u32 = 1u32
+pub const CU_STREAM_MEM_OP_WAIT_VALUE_32: u32 = 1u32
+pub const CU_STREAM_MEM_OP_WRITE_VALUE_32: u32 = 2u32
+pub const CU_STREAM_MEM_OP_FLUSH_REMOTE_WRITES: u32 = 3u32
+pub const CU_STREAM_MEM_OP_WAIT_VALUE_64: u32 = 4u32
+pub const CU_STREAM_MEM_OP_WRITE_VALUE_64: u32 = 5u32
+pub const CU_STREAM_MEM_OP_BARRIER: u32 = 6u32
+pub const CU_STREAM_MEMORY_BARRIER_TYPE_SYS: u32 = 0u32
+pub const CU_STREAM_MEMORY_BARRIER_TYPE_GPU: u32 = 1u32
+pub const CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD: u32 = 1u32
+pub const CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32: u32 = 2u32
+pub const CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_KMT: u32 = 3u32
+pub const CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D12_FENCE: u32 = 4u32
+pub const CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D11_FENCE: u32 = 5u32
+pub const CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_NVSCISYNC: u32 = 6u32
+pub const CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D11_KEYED_MUTEX: u32 = 7u32
+pub const CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D11_KEYED_MUTEX_KMT: u32 = 8u32
+pub const CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TIMELINE_SEMAPHORE_FD: u32 = 9u32
+pub const CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TIMELINE_SEMAPHORE_WIN32: u32 = 10u32
 

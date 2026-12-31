@@ -5,22 +5,24 @@ A from-scratch rewrite of the [rust-cuda](https://github.com/Rust-GPU/rust-cuda)
 PTX/NVRTC/NVVM tooling and OptiX host bindings — with **no C sources, no bindgen and no CUDA
 Toolkit required to build**.
 
-> **Status: MVP complete + M2 part 1–3 — M0 ✅ M1 core ✅ M3 ✅ M2a ◐ (2026-12-31).** Three packages,
-> ≈6,900 lines of Blood, **39 live tests green on the GTX 1060**, `blood check` clean, `blood lint`
+> **Status: MVP complete + M2 part 1–4 — M0 ✅ M1 core ✅ M3 ✅ M2a ◐ (2026-12-31).** Three packages,
+> ≈7,300 lines of Blood, **42 live tests green on the GTX 1060**, `blood check` clean, `blood lint`
 > 0 findings:
-> - `cuda/` — driver loader, generated `@indirect` symbol table (125 symbols / 149 ops), error/`CuResult` mapping, device,
+> - `cuda/` — driver loader, generated `@indirect` symbol table (131 symbols / 155 ops), error/`CuResult` mapping, device,
 >   context + primary context (+ legacy `cuCtxCreate_v2`), module, function launch (`KernelParams`
->   pinned arena with a `void**` table), stream (+ sync-policy attribute, write/wait value32),
+>   pinned arena with a `void**` table), stream (+ sync-policy attribute, write/wait value32,
+>   `add_callback` via a real `@c_fn`, `BatchOps` / `cuStreamBatchMemOp_v2`),
 >   event, memory (device/async/locked/unified, 1D/2D copies, typed copy helpers), JIT linker,
 >   **CUDA Graphs, CUDA arrays, texture/surface objects (host- and kernel-side: `tex.1d` / `sust` /
->   `suld` fixtures), VMM (`cuMemCreate` / shareable handles / `cuMemMap`) and external memory**;
+>   `suld` fixtures), VMM (`cuMemCreate` / shareable handles / `cuMemMap`), external memory and
+>   external semaphores**;
 > - `cuda.ptx/` — pure-Blood PTX lexer + keyword tables (port of rust-cuda's `ptx` crate);
 > - `cuda.nvrtc/` — NVRTC 12.9 wrapper: compile CUDA C to PTX/cubin at run time and launch it
 >   through `cuda` (`vadd` kernel end-to-end on the GTX 1060).
 >
-> Next: rest of M2 (`Stream.add_callback`, `cuStreamBatchMemOp`, external semaphores) → M4
-> `cuda.runtime` → M5 cuBLAS → …. See [docs/milestones.md](docs/milestones.md) (as-built notes for
-> M1, M3 and M2 parts 1–3) and [docs/api-surface.md](docs/api-surface.md).
+> Next: M4 `cuda.runtime` (over `cudart64_12.dll`) → M5 cuBLAS → …. See
+> [docs/milestones.md](docs/milestones.md) (as-built notes for M1, M3 and M2 parts 1–4) and
+> [docs/api-surface.md](docs/api-surface.md).
 
 ## What this is (and is not)
 

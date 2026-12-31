@@ -279,6 +279,10 @@ pub fn Stream.sync_policy(d: Driver, s: Stream) -> u32 fails { Error }          
 pub fn Stream.write_value32(d: Driver, s: Stream, addr: u64, value: u32, flags: u32) -> () fails { Error }  // cuStreamWriteValue32_v2
 pub fn Stream.wait_value32(d: Driver, s: Stream, addr: u64, value: u32, flags: u32) -> () fails { Error }   // cuStreamWaitValue32_v2 (GEQ/EQ/AND/NOR)
 pub fn Stream.write_value64 / wait_value64(d, s, addr: u64, value: u64, flags: u32) -> () fails { Error }   // 64-bit: NOT_SUPPORTED (801) on driver 582.66 / WDDM
+pub fn Stream.add_callback(d: Driver, s: Stream, user_data: u64) -> () fails { Error } needs { StreamCb }  // cuStreamAddCallback -> cuda.stream.stream_callback (@c_fn)
+pub struct BatchOps                                    // CUstreamBatchMemOpParams[] (6 u64 words each)
+pub fn BatchOps.new() -> BatchOps / write32(mut b, addr, value, flags) / wait32(mut b, addr, value, flags) / barrier_gpu(mut b) / count(b) -> u32
+pub fn Stream.batch_mem_op(d: Driver, s: Stream, b: BatchOps, flags: u32) -> () fails { Error }            // cuStreamBatchMemOp_v2
 pub fn Stream.close(d: Driver, move s: Stream) -> () fails { Error }                     // cuStreamDestroy_v2
 pub fn Stream.ref(s: Stream) -> StreamRef
 
@@ -401,6 +405,11 @@ set_device_access(d, ptr, size, device_id: u32)              // cuMemSetAccess (
 linear ExternalMemory   // import_win32_kmt(d, kmt_handle, size), get_mapped_buffer(d, e, offset, size) -> u64,
                         // destroy(d, move e)                          (cuImportExternalMemory / cuExternalMemoryGetMappedBuffer / cuDestroyExternalMemory)
 handle_desc_win32_kmt / buffer_desc                           // CUDA_EXTERNAL_MEMORY_HANDLE_DESC (13 u64) / _BUFFER_DESC (3 u64)
+
+linear Semaphore        // import_win32(d, nt_handle) / import_win32_kmt(d, kmt_handle) / signal_async(d, s, stream) /
+                        // wait_async(d, s, stream) / destroy(d, move s)   (cuImportExternalSemaphore / cuSignalExternalSemaphoresAsync /
+                        // cuWaitExternalSemaphoresAsync / cuDestroyExternalSemaphore; OPAQUE_WIN32 NT handle -> 999 on driver 582.66)
+sem_handle_desc(kind, handle)                                // CUDA_EXTERNAL_SEMAPHORE_HANDLE_DESC (12 u64); SEM_PARAMS_WORDS = 18 (144 B)
 ```
 
 - Every function takes `d: Driver` first, as everywhere else.

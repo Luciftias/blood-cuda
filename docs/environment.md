@@ -106,6 +106,21 @@ generic mapping route is `cuMemImportFromShareableHandle` + `cuMemMap`. `cuMemMa
 `HANDLE_TYPE_WIN32` (121) = 1, `HANDLE_TYPE_POSIX_FD` (120) / `HANDLE_TYPE_WIN32_KMT` (122) = 0,
 `CONCURRENT_MANAGED_ACCESS` (89) = 0. 3 more live tests (10 total in `cuda/m2_tests.blood`).
 
+M2 part 4 probes (same day): `cuStreamBatchMemOp_v2` — 48-byte (`6 × u64`) entries; write32 `0xabc`
+(op 2: word 0 = 2, word 1 = addr, word 2 = value) + wait32 (op 1, flags GEQ 0) + barrier (op 6 with
+flags GPU 1 in the **high 32 bits of word 0**) in one batch → 0, readback `0xabc`; count 0 → 0;
+op `5` (write64) → **801 NOT_SUPPORTED**; op `4` (wait64) → **801**; op `9` → **1
+INVALID_VALUE**. `cuImportExternalSemaphore`: `sizeof(CUDA_EXTERNAL_SEMAPHORE_HANDLE_DESC)` 96,
+`CUDA_EXTERNAL_SEMAPHORE_SIGNAL_PARAMS` 144; a `CreateSemaphoreW` NT handle with `OPAQUE_WIN32`
+(2) → **999 (`CUDA_ERROR_UNKNOWN`)**, `OPAQUE_WIN32_KMT` (3) → **1**, zero desc → 1. No D3D12
+device is created in this harness, so `signal`/`wait` on a valid semaphore is untested here.
+`cuStreamAddCallback` from Blood: the `@c_fn("blood_cuda_stream_cb")` export runs and writes the
+`CUresult` (0) into the `u32` at `user_data`; `blood check` refuses `needs { std.Unsafe }` on an
+`@export` ("exported functions may only need `extern service` host services") — `provide {
+std.Unsafe }` inside the body works; the test runner refuses the build until
+`blood_cuda_stream_cb` is listed in `cuda/package.blood` `ffi.symbols`. 3 more live tests (13
+total in `cuda/m2_tests.blood`).
+
 NVRTC 12.9 probe (same day, `nvrtc64_120_0.dll` from the cu12 wheel): loading only the NVRTC DLL
 from its folder makes `nvrtcCompileProgram` return **7** (`NVRTC_ERROR_BUILTIN_OPERATION_FAILURE`);
 preloading `nvrtc-builtins64_129.dll` (same folder, full path) or `add_dll_directory` fixes it.
