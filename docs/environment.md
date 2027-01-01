@@ -296,3 +296,12 @@ come inside the cu12 wheels under `include/`.
 - Python probes and scratch scripts live in the temp dir, not here.
 - No `.dll` files are committed. Tests that need a DLL locate it through the standard search order
   (`System32`) or an env var (`CUDA_DLL_DIR`) — documented in [testing.md](testing.md).
+
+## Post-v0.1.0 safety verification
+
+Windows 10 x64, Blood 0.0.28, GTX 1060 6 GB, driver 582.66 and the CUDA 12.9
+libraries on this host. With `BLOOD_NO_VERDICT_CACHE=1`, `blood test --show-output`
+reported 64 executed and passed with no SKIP diagnostics. This includes 17 portable
+tests and 47 driver or DLL cases, including error paths. All six examples completed
+successfully. The sum example checked 1,024 elements and the graph sum test passed
+using the versioned node entry points. No additional host or GPU model was tested here.

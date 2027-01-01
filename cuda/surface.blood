@@ -3,6 +3,7 @@ namespace cuda.surface;
 
 /// Owned `CUsurfObject` (`cuSurfObjectCreate` / `cuSurfObjectDestroy`). Linear.
 pub linear struct SurfaceObject {
+    priv storage: view cuda.array.DeviceArray
     priv raw: u64
 }
 
@@ -16,13 +17,13 @@ pub fn SurfaceObject.create_array(d: cuda.sys.Driver, array: cuda.array.DeviceAr
     let raw: u64 = 0u64
     cuda.error.check(cuda.sys.cuSurfObjectCreate(d, mut raw, res.view_of()))?
     if raw == 0u64 { fail .NullHandle { what: "CUsurfObject" } }
-    SurfaceObject { raw }
+    SurfaceObject { raw, storage: array }
 }
 
 /// `cuSurfObjectDestroy`. Consumes the surface object.
 pub fn SurfaceObject.destroy(d: cuda.sys.Driver, move s: SurfaceObject)
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
-    let SurfaceObject { raw } = move s
+    let SurfaceObject { raw, .. } = move s
     cuda.error.check(cuda.sys.cuSurfObjectDestroy(d, raw))?
 }
 

@@ -47,6 +47,28 @@ done:
 }
 """
 
+/// The host signature fixes the number and types of arguments for this PTX entry.
+priv fn launch_sum(d: cuda.sys.Driver, f: cuda.function.Function,
+    bx: cuda.memory.DeviceBuffer<f32>, by: cuda.memory.DeviceBuffer<f32>,
+    bo: cuda.memory.DeviceBuffer<f32>, n: u32)
+    needs { std.Unsafe, cuda.sys.CuCall } fails { cuda.error.Error } {
+    if n == 0u32 || n.to_u64() > bx.len() || n.to_u64() > by.len() || n.to_u64() > bo.len() {
+        fail .InvalidArgument
+    }
+    let params = cuda.function.KernelParams.new(d)?
+    defer cuda.function.KernelParams.close(d, move params)?
+    cuda.function.KernelParams.push_device_ptr(mut params, bx.ptr())?
+    cuda.function.KernelParams.push_device_ptr(mut params, by.ptr())?
+    cuda.function.KernelParams.push_device_ptr(mut params, bo.ptr())?
+    cuda.function.KernelParams.push_u32(mut params, n)?
+
+    let signature: [cuda.function.ParamKind] = [.DevicePtr, .DevicePtr, .DevicePtr, .U32]
+    params.validate(signature)?
+    cuda.function.Function.launch(d, f, cuda.function.Grid.x((n - 1u32) / 256u32 + 1u32), cuda.function.Block.x(256u32),
+        0u32, .None, params)?
+    cuda.context.Context.synchronize(d)?
+}
+
 /// Runs the demo; the result is the number of mismatching elements.
 priv fn run() -> u64 needs { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } fails { cuda.error.Error } {
     let d = cuda.sys.Driver.open()?
@@ -79,16 +101,7 @@ priv fn run() -> u64 needs { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } f
     cuda.memory.copy_htod_f32(d, bx.ptr(), xs.view_of())?
     cuda.memory.copy_htod_f32(d, by.ptr(), ys.view_of())?
 
-    let params = cuda.function.KernelParams.new(d)?
-    defer cuda.function.KernelParams.close(d, move params)?
-    cuda.function.KernelParams.push_device_ptr(mut params, bx.ptr())?
-    cuda.function.KernelParams.push_device_ptr(mut params, by.ptr())?
-    cuda.function.KernelParams.push_device_ptr(mut params, bo.ptr())?
-    cuda.function.KernelParams.push_u32(mut params, n.to_u32())?
-
-    cuda.function.Function.launch(d, f, cuda.function.Grid.x(4u32), cuda.function.Block.x(256u32),
-        0u32, .None, params)?
-    cuda.context.Context.synchronize(d)?
+    launch_sum(d, f, bx, by, bo, n.to_u32())?
 
     let got: Vec<f32> = Vec.filled(n, 0.0f32)
     cuda.memory.copy_dtoh_f32(d, bo.ptr(), mut got.items.slice_mut(0u64, n))?
@@ -100,16 +113,22 @@ priv fn run() -> u64 needs { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } f
 }
 
 /// `main` — prints one result line; a missing driver skips cleanly.
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+pub fn main() -> u8 needs { std.sys.Stdio } fails { std.sys.IoError } {
     provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
         let bad = run() catch { e => {
-            std.sys.Stdio.write_out("add_kernel: skipped (${e})\n")?
-            return
+            if e == cuda.error.Error.DriverUnavailable {
+                std.sys.Stdio.write_out("SKIP add_kernel: driver unavailable\n")?
+                return 0u8
+            }
+            std.sys.Stdio.write_out("add_kernel: failed (${e})\n")?
+            return 1u8
         } }
         if bad == 0u64 {
             std.sys.Stdio.write_out("add_kernel: 1024 elements, out[i] == x[i] + y[i] -- OK\n")?
+            return 0u8
         } else {
             std.sys.Stdio.write_out("add_kernel: ${bad} mismatches\n")?
+            return 1u8
         }
     }
 }

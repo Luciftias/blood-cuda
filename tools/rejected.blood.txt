@@ -1,0 +1,65 @@
+pointer copy after free
+live_view
+pub fn bad(d: cuda.sys.Driver, move b: cuda.memory.DeviceBuffer<u8>, src: [u8])
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let p = b.ptr()
+    cuda.memory.DeviceBuffer.free(d, move b)?
+    cuda.memory.memcpy_htod(d, p, src)?
+}
+---
+offset pointer after free
+live_view
+pub fn bad(d: cuda.sys.Driver, move b: cuda.memory.DeviceBuffer<u8>)
+    needs { cuda.sys.CuCall, std.Unsafe } fails { cuda.error.Error } {
+    let p = b.ptr().offset(1u64)?
+    cuda.memory.DeviceBuffer.free(d, move b)?
+    let _ = p.raw()
+}
+---
+kernel argument after free
+live_view
+pub fn bad(d: cuda.sys.Driver, move b: cuda.memory.DeviceBuffer<u8>, mut args: cuda.function.KernelParams)
+    needs { cuda.sys.CuCall, std.Unsafe } fails { cuda.error.Error } {
+    cuda.function.KernelParams.push_device_ptr(mut args, b.ptr())?
+    cuda.memory.DeviceBuffer.free(d, move b)?
+    let _ = args.count()
+}
+---
+copied function after unload
+live_view
+pub fn bad(d: cuda.sys.Driver, move m: cuda.module.Module)
+    needs { cuda.sys.CuCall, std.Unsafe } fails { cuda.error.Error } {
+    let f = cuda.module.Module.function(d, m, c"sum")?
+    let copy = f
+    cuda.module.Module.unload(d, move m)?
+    let _ = copy.raw()
+}
+---
+stream after close
+live_view
+pub fn bad(d: cuda.sys.Driver, move s: cuda.stream.Stream)
+    needs { cuda.sys.CuCall, std.Unsafe } fails { cuda.error.Error } {
+    let r = s.ref()
+    cuda.stream.Stream.close(d, move s)?
+    let _ = r.raw()
+}
+---
+callback without std.Unsafe
+std.Unsafe
+pub fn bad(d: cuda.sys.Driver, s: cuda.stream.Stream)
+    needs { cuda.sys.CuCall, cuda.stream.StreamCb } fails { cuda.error.Error } {
+    cuda.stream.Stream.add_callback(d, s, 4u64)?
+}
+---
+graph referencing an unloaded module
+live_view
+pub fn bad(d: cuda.sys.Driver, move m: cuda.module.Module, mut g: cuda.graph.Graph, p: cuda.function.KernelParams)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let f = cuda.module.Module.function(d, m, c"sum")?
+    let inv = cuda.graph.KernelInvocation {
+        f, grid: cuda.function.Grid.x(1u32), block: cuda.function.Block.x(1u32), shared_mem: 0u32
+    }
+    let _ = cuda.graph.Graph.add_kernel_node(d, mut g, inv, p)?
+    cuda.module.Module.unload(d, move m)?
+    let _ = cuda.graph.Graph.num_nodes(d, g)?
+}

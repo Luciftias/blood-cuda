@@ -281,3 +281,20 @@ cuDeviceGetAttribute(0, 13)    -> 1733500 kHz (CLOCK_RATE)
 
 This probe is the M0 smoke test in miniature: everything it does is what the first Blood test must
 do through `cuda.sys`.
+
+## Binding verification after v0.1.0
+
+The reviewed Windows x64 inputs in [tools/gen_cuda_bindings](../tools/gen_cuda_bindings)
+produce 132 required driver exports and 156 operations. The 24 additional operations
+specialize the four host copy calls for six scalar types. Run
+`blood run gen_cuda_bindings.main -- --check` from the repository root.
+
+- `cuFuncGetParamInfo` uses 64-bit `size_t` for the index and both outputs.
+  The first out-of-range index reports `CUDA_ERROR_INVALID_VALUE`. The wrapper checks
+  that this index equals the number of slots and each reported size matches its slot.
+- The 72-byte kernel node layout corresponds to `cuGraphAddKernelNode_v2` and
+  `cuGraphKernelNodeGetParams_v2`. The three-argument instantiation function is
+  `cuGraphInstantiateWithFlags`. The legacy `cuGraphInstantiate` takes five arguments.
+
+The declarations and aliases come from NVIDIA cuda.h 13.0.96. The pinned header is local
+and the resolved symbols are checked against [the export inventory](reference/nvcuda-exports.txt).

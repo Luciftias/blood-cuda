@@ -19,9 +19,9 @@ pub fn StreamFlags.non_blocking() -> StreamFlags { StreamFlags { bits: cuda.sys.
 pub fn StreamFlags.bits(f: StreamFlags) -> u32 { f.bits }
 
 /// Non-owning `CUstream` token (copyable). `StreamRef.none()` is the legacy default stream (`0`).
-@derive(Copy, Eq)
-@repr(transparent)
+@derive(Copy)
 pub struct StreamRef {
+    priv owner: Option<view Stream>
     priv raw: u64
 }
 
@@ -29,7 +29,7 @@ pub struct StreamRef {
 pub fn StreamRef.raw(s: StreamRef) -> u64 { s.raw }
 
 /// The legacy default stream (`NULL`).
-pub fn StreamRef.none() -> StreamRef { StreamRef { raw: 0u64 } }
+pub fn StreamRef.none() -> StreamRef { StreamRef { raw: 0u64, owner: .None } }
 
 /// Owned stream (`cuStreamCreateWithPriority` / `cuStreamDestroy_v2`). Linear.
 pub linear struct Stream {
@@ -40,7 +40,7 @@ pub linear struct Stream {
 pub fn Stream.raw(s: Stream) -> u64 { s.raw }
 
 /// Borrows a stream as a `StreamRef`.
-pub fn Stream.ref(s: Stream) -> StreamRef { StreamRef { raw: s.raw } }
+pub fn Stream.ref(s: Stream) -> StreamRef { StreamRef { raw: s.raw, owner: .Some(s) } }
 
 /// `cuStreamCreateWithPriority(flags, priority = 0)`.
 pub fn Stream.create(d: cuda.sys.Driver, flags: StreamFlags) -> Stream
@@ -174,7 +174,7 @@ pub shareable extern service StreamCb {
 /// `user_data` must be host memory that outlives the stream synchronisation (a
 /// `cuda.memory.LockedBuffer` is the safe choice).
 @c_fn("blood_cuda_stream_cb")
-pub fn stream_callback(_stream: u64, status: i32, user_data: u64) {
+priv fn stream_callback(_stream: u64, status: i32, user_data: u64) {
     provide { std.Unsafe } {
         if user_data != 0u64 {
             let p = std.ffi.MutPtr<u32>.from_raw(user_data)
@@ -185,9 +185,11 @@ pub fn stream_callback(_stream: u64, status: i32, user_data: u64) {
 
 /// `cuStreamAddCallback` (flags = 0) — enqueues `stream_callback` in the stream, passing
 /// `user_data` through (host address, or `0`). `Stream.synchronize` returns only after the
-/// callback has run.
+/// callback has run. A nonzero address must be aligned, writable for a u32,
+/// and exclusively reserved until synchronization, including on error paths.
 pub fn Stream.add_callback(d: cuda.sys.Driver, s: Stream, user_data: u64) -> ()
-    needs { cuda.sys.CuCall, StreamCb } fails { cuda.error.Error } {
+    needs { std.Unsafe, cuda.sys.CuCall, StreamCb } fails { cuda.error.Error } {
+    if user_data % 4u64 != 0u64 { fail .InvalidArgument }
     let cb = std.ffi.CFn.raw(StreamCb.stream_cb())
     cuda.error.check(cuda.sys.cuStreamAddCallback(d, s.raw, cb, user_data, 0u32))?
 }

@@ -15,7 +15,6 @@
   <img src="https://img.shields.io/badge/language-Blood_v0.0.28-DC143C?style=flat-square&labelColor=0F172A" alt="Blood v0.0.28" />
   <img src="https://img.shields.io/badge/driver_ABI-CUDA_13.0_(nvcuda.dll)-76B900?style=flat-square&labelColor=0F172A" alt="CUDA Driver API 13.0" />
   <img src="https://img.shields.io/badge/compute_libs-CUDA_12.9_(sm__61%2B)-76B900?style=flat-square&labelColor=0F172A" alt="CUDA 12.9 Libraries" />
-  <img src="https://img.shields.io/badge/live_GPU_tests-61%2F61_passing-16A34A?style=flat-square&labelColor=0F172A" alt="61/61 Tests Passing" />
   <img src="https://img.shields.io/badge/blood_lint-0_findings-16A34A?style=flat-square&labelColor=0F172A" alt="0 Lint Findings" />
   <img src="https://img.shields.io/badge/license-MIT_%2F_Apache--2.0-475569?style=flat-square&labelColor=0F172A" alt="Dual License MIT or Apache-2.0" />
 </p>
@@ -55,7 +54,13 @@ Talking to an NVIDIA GPU usually means installing a multi-gigabyte C++ CUDA Tool
 
 **Blood CUDA** is a port of the [rust-cuda](https://github.com/Rust-GPU/rust-cuda) host ecosystem to [Blood](https://blood-lang.org) (`v0.0.28`), built with zero C sources, zero `bindgen`, zero `cuda.lib`, and zero mutable globals. Every library package declares `caps: []` and loads native symbols dynamically via `LoadLibraryExA`, `GetProcAddress`, and package-private `@indirect` ops.
 
-At **`v0.1.0`**, **9 of 11 milestones** (`M0`, `M1`, `M2`, `M3` [MVP], `M4`, `M5`, `M6`, `M8`, `M10`) are implemented across **7 library packages** and **6 runnable examples**: **61 `.blood` files** (**9,790 LOC**), **208 runtime-resolved exports**, **61 / 61 live GPU tests passing** on an NVIDIA GeForce GTX 1060 6 GB (`sm_61`), `blood check` clean, and `blood lint` 0 findings.
+The current Windows x64 build provides seven library packages and six examples. The last local run on a GTX 1060 with driver 582.66 and CUDA 12.9 libraries passed **64 tests** with the verdict cache disabled. **17** are portable tests. The other **47** include driver and DLL tests, including error paths. Blood counts a test that returns after printing `SKIP` as passed. See [how to reproduce the results](docs/testing.md).
+
+### Safety and compatibility
+
+Use `buf.ptr()` and `Module.function` to keep the owner borrowed. A copied pointer retains its remaining extent. Byte and typed copies check that extent before calling CUDA. Use `KernelParams.push_device_ptr` for device pointers. Direct and graph launches check argument counts and widths against the driver. Supply a known signature to `KernelParams.validate` for equal-width types. The [sum example](examples/add_kernel/main.blood) also uses a typed host function.
+
+**Breaking changes since v0.1.0** include `DevicePtr.from_raw(addr, bytes)?`, consuming `free_pitched(d, move allocation)`, and `Graph.add_kernel_node(d, mut graph, ...)`. Raw callbacks and 2D descriptors require `std.Unsafe`. Raw addresses, kernel memory accesses and asynchronous completion remain the caller's responsibility. Synchronize before dropping storage. Blood v0.0.28 is pre-alpha. Linux GPU support and other GPU models remain unverified.
 
 > [!NOTE]
 > **What this is (and is not):** Blood CUDA is a **user-mode client wrapper** over NVIDIA's driver front-end (`nvcuda.dll`) and user-mode compute DLLs (`cudart`, `cublas`, `cufft`, `nvrtc`, `nvvm`). It is **not** a WDDM kernel-mode display driver, does not access PCIe BARs directly, and does not compile Blood code into GPU machine code — device kernels are written in PTX, CUDA C (`cuda.nvrtc`), or NVVM IR 2.0 (`cuda.nvvm`) ([ADR 0003](docs/decisions/0003-kernel-authoring.md)).
@@ -69,8 +74,8 @@ At **`v0.1.0`**, **9 of 11 milestones** (`M0`, `M1`, `M2`, `M3` [MVP], `M4`, `M5
 </p>
 
 **What Figure 1 Shows:**
-- **Panel A (Left):** `cuda` holds about half of the workspace (`4,781` of `9,790` lines, 23 live tests), followed by the pure-Blood PTX lexer (`cuda.ptx`, `1,566` lines, zero FFI) and five focused runtime/math/compiler packages.
-- **Panel B (Top-Right):** `208` functions across six NVIDIA DLLs are resolved at run time. `cuda.sys` resolves **131 `cu*` exports** — covering and extending upstream `rust-cuda`'s 114-symbol `cust` baseline (`114.9%`, adding Virtual Memory Management, `BatchOps`, and external semaphores).
+- **Panel A** shows the v0.1.0 source distribution and test totals, including portable tests.
+- **Panel B** compares the 131 driver exports resolved in v0.1.0 with the 114 names referenced by `cust`. These counts measure API names only. They cannot establish behavioral parity, safety or test coverage.
 - **Panel C (Bottom-Right):** Numerical tests compare GPU results against 64-bit CPU references. Elementwise kernels and exact-integer $64 \times 64$ `f32` matrix multiplication match with `0.0` difference; the 16-point `f32` FFT matches within $9.596 \times 10^{-7}$ (right at the $16 \cdot 2^{-24} \approx 9.537 \times 10^{-7}$ binary32 rounding scale).
 
 ### How Blood CUDA Compares
@@ -98,7 +103,7 @@ At **`v0.1.0`**, **9 of 11 milestones** (`M0`, `M1`, `M2`, `M3` [MVP], `M4`, `M5
 Static linking to `cuda.lib` hard-wires an executable to a specific CUDA import table at build time. Blood CUDA instead resolves every function pointer at startup ([ADR 0001](docs/decisions/0001-runtime-symbol-loading.md)):
 
 1. **Host code (`BLOOD HOST`)** works exclusively with typed handles (`DeviceBuffer<T>`, `Stream`, `Graph`) and never touches raw C pointers.
-2. **The sealed FFI layer (`RUNTIME FFI`)** opens `nvcuda.dll` with `LoadLibraryExA(..., LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)`, resolves all 131 versioned exports (`cuMemAlloc_v2`, `cuCtxCreate_v4`, etc.) via `GetProcAddress`, and packs them into a linear `Driver` handle. If any symbol is absent, the DLL is immediately unloaded and `Error.MissingSymbol` is returned.
+2. **The sealed FFI layer (`RUNTIME FFI`)** opens `nvcuda.dll` with `LoadLibraryExA(..., LOAD_LIBRARY_SEARCH_DEFAULT_DIRS)`, resolves 132 driver exports (`cuMemAlloc_v2`, `cuCtxCreate_v4`, etc.) via `GetProcAddress`, and packs them into a linear `Driver` handle. If any symbol is absent, the DLL is immediately unloaded and `Error.MissingSymbol` is returned.
 3. **Checked wrappers** verify handle non-nullness, slice bounds, and integer overflow before invoking the package-private `@indirect` call into **`CUDA GPU`** hardware.
 
 ### Package & Capability Layers
@@ -120,7 +125,7 @@ flowchart TB
         PX["cuda.ptx<br/>Pure Blood Lexer (1,566 LOC)"]
     end
 
-    subgraph SYS["Layer 1 — Sealed *.sys FFI Boundary  (priv @indirect ops · 208 resolved exports)"]
+    subgraph SYS["Layer 1 — Sealed *.sys FFI Boundary  (priv @indirect ops · 209 resolved exports)"]
         S1["LoadLibraryExA(0x1000) + GetProcAddress<br/>Per-symbol typed @indirect extern services · @repr(C) ABI structs"]
     end
 
@@ -151,8 +156,8 @@ sequenceDiagram
     App->>Sys: Driver.open()
     Sys->>Win: LoadLibraryExA("nvcuda.dll", 0, 0x1000)
     Win-->>Sys: hmod (or 0 -> fail DriverUnavailable)
-    Sys->>Win: GetProcAddress(hmod, "cuMemAlloc_v2") x 131
-    Win-->>Sys: Populated Symbols table (131 u64 addresses)
+    Sys->>Win: GetProcAddress(hmod, "cuMemAlloc_v2") x 132
+    Win-->>Sys: Populated Symbols table (132 u64 addresses)
     Sys-->>App: linear Driver { hmod, syms }
 
     App->>Wrap: DeviceBuffer.zeroed<f32>(d, 1024)
@@ -346,9 +351,9 @@ consistent with expected IEEE-754 single-precision rounding for a 16-point trans
 
 One workspace member per DLL family, each declaring `caps: []` and an exact `ffi.symbols` allowlist ([ADR 0004](docs/decisions/0004-package-decomposition.md)).
 
-| Package | Status | Runtime DLL | Exports | Blood LOC | Live Tests | Upstream Mapping | Implemented Scope |
+| Package | Status | Runtime DLL | Exports | LOC at v0.1.0 | Tests | Upstream Mapping | Implemented Scope |
 |---|---|---|---:|---:|---:|---|---|
-| **`cuda`** | Implemented | `nvcuda.dll` (13.0) | **131** *(155 ops)* | 4,781 | **23** | `cust` + `cust_raw` | Devices, primary & legacy contexts, modules (PTX/cubin/fatbin + JIT options), `KernelParams` launch, streams (+ sync policy, value32, `BatchOps`, real `@c_fn` `add_callback`), events, device/async/locked/unified/pitched memory, 1D/2D copies, JIT linker, **CUDA Graphs** (+ DOT export), 2D/3D arrays, **texture & surface objects** (host + kernel `tex.1d`/`sust`/`suld`), **VMM** (`cuMemCreate`/KMT shareable handles/`cuMemMap`), external memory & semaphores |
+| **`cuda`** | Implemented | `nvcuda.dll` (13.0) | **132** *(156 ops)* | 4,781 | **26** | `cust` + `cust_raw` | Devices, primary & legacy contexts, modules (PTX/cubin/fatbin + JIT options), `KernelParams` launch, streams (+ sync policy, value32, `BatchOps`, real `@c_fn` `add_callback`), events, device/async/locked/unified/pitched memory, 1D/2D copies, JIT linker, **CUDA Graphs** (+ DOT export), 2D/3D arrays, **texture & surface objects** (host + kernel `tex.1d`/`sust`/`suld`), **VMM** (`cuMemCreate`/KMT shareable handles/`cuMemMap`), external memory & semaphores |
 | **`cuda.ptx`** | Implemented | *None (pure Blood)* | **0** | 1,566 | **15** | `ptx` | Complete PTX lexer + generated keyword tables (30 directives, 120 instructions, 93 options, 26 reserved types); zero FFI *(AST parser not yet ported)* |
 | **`cuda.blas`** | Implemented | `cublas64_12.dll` (12.9) | **21** | 785 | **6** | `blastoff` + `cust_raw` | `BlasLib`/`BlasContext`, pure `BlasDatatype` trait (`f32`/`f64`), generic `gemm<T>`, `gemm_strided_batched<T>`, `dot<T>`, `axpy<T>`, `nrm2<T>`, `iamax<T>` (1-based), `scal<T>`, `StreamRef` interop |
 | **`cuda.runtime`** | Implemented | `cudart64_12.dll` (12.9) | **26** | 697 | **4** | `cust_raw` (runtime) | `RuntimeLib`, `RuntimeError`, device/memory queries, `RuntimeBuffer` (sync + async malloc/memcpy/memset), `RuntimeStream`, `RuntimeEvent`, zero-copy driver interop via `raw()` |
@@ -510,7 +515,7 @@ Nine of eleven milestones (including the `M0` + `M1` + `M3` MVP) are complete an
 ├── workspace.blood          # Root workspace manifest (7 library packages + examples/*)
 ├── LICENSE-MIT              # MIT License
 ├── LICENSE-APACHE           # Apache License, Version 2.0
-├── cuda/                    # Core CUDA Driver API (nvcuda.dll, 131 exports, PTX fixtures)
+├── cuda/                    # Core CUDA Driver API (nvcuda.dll, 132 exports, PTX fixtures)
 ├── cuda.runtime/            # CUDA Runtime API (cudart64_12.dll, 26 exports)
 ├── cuda.blas/               # cuBLAS 12.9 wrapper (cublas64_12.dll, 21 exports)
 ├── cuda.fft/                # cuFFT 11.4.1 wrapper (cufft64_11.dll, 8 exports)
@@ -548,7 +553,10 @@ powershell -ExecutionPolicy Bypass -File install.ps1 -Version latest
 blood --version               # Verify Blood v0.0.28
 blood check                   # Type-check & linear ownership -> ok: check
 blood lint                    # Workspace lint -> ok: 0 lint findings
-blood test                    # Tier 0 + live GPU tests (61/61 passing on GTX 1060)
+blood run gen_cuda_bindings.main -- --check
+./tools/check_safety.ps1      # Expected compiler rejections
+$env:BLOOD_NO_VERDICT_CACHE = '1'
+blood test --show-output      # Inspect SKIP lines on machines missing a driver or DLL
 blood test -k 'sum' cuda      # Run a filtered test subset
 blood run nvrtc_add.main      # Compile CUDA C at run time & launch on GPU
 ```
@@ -593,7 +601,7 @@ blood run nvrtc_add.main      # Compile CUDA C at run time & launch on GPU
 <details>
 <summary><strong>Known Gaps &amp; Hardware-Verified Driver Findings (Nothing Hidden)</strong></summary>
 
-Every platform quirk and scope limit observed on GeForce GTX 1060 (`sm_61`) / driver `582.66` / WDDM is asserted in tests and tracked in [docs/parity.md §8](docs/parity.md#8-gaps-and-untested-items-nothing-hidden):
+Known gaps and measurements on the GTX 1060 with driver 582.66 are tracked in [docs/parity.md §8](docs/parity.md#8-gaps-and-untested-items-nothing-hidden):
 
 - **cuDNN Pascal gap (`M7`):** Current cuDNN 9.29 requires Compute Capability 7.5+ (Turing+); GTX 1060 is `sm_61`.
 - **`cuda.optix` (`M9`) & `cuda.ptx` parser:** Not yet implemented (`cuda.ptx` provides the lexer and keyword tables).

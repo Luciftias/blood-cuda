@@ -3,27 +3,36 @@
 /// `cuMemcpy*`, `cuMemsetD*`, `cuMemAdvise_v2`, `cuMemPrefetchAsync_v2`.
 namespace cuda.memory;
 
-/// A `CUdeviceptr` value (a device address as a plain 64-bit integer, not a host pointer).
-/// Forging or passing a stale value is the caller's responsibility (`from_raw` needs `std.Unsafe`).
-@derive(Copy, Eq)
-@repr(transparent)
+/// A bounded, non-owning device address. Copies and offsets retain the original
+/// allocation's loan. Only from_raw can supply an untracked address and extent.
+@derive(Copy)
 pub struct DevicePtr {
     priv addr: u64
+    priv bytes: u64
+    priv owner: Option<view u64>
 }
 
-/// Raw `CUdeviceptr`.
+/// Raw CUdeviceptr. The integer alone carries no bounds or lifetime.
 pub fn DevicePtr.raw(p: DevicePtr) -> u64 { p.addr }
 
-/// Wraps a raw `CUdeviceptr` (`std.Unsafe`: the wrapper cannot validate it).
-pub fn DevicePtr.from_raw(addr: u64) -> DevicePtr needs { std.Unsafe } { DevicePtr { addr } }
+/// Remaining accessible bytes, measured from this address.
+pub fn DevicePtr.byte_len(p: DevicePtr) -> u64 { p.bytes }
 
-/// Whether the pointer is `0`.
+/// Untracked mapping for VMM and foreign allocations. The caller must guarantee
+/// that the stated extent is accessible and stays live through the last GPU use.
+pub fn DevicePtr.from_raw(addr: u64, bytes: u64) -> DevicePtr from {}
+    needs { std.Unsafe } fails { cuda.error.Error } {
+    if addr == 0u64 || bytes > std.u64.MAX - addr { fail .InvalidArgument }
+    DevicePtr { addr, bytes, owner: .None }
+}
+
+/// Whether the pointer is zero.
 pub fn DevicePtr.is_null(p: DevicePtr) -> bool { p.addr == 0u64 }
 
-/// Adds a byte offset; `InvalidArgument` on `u64` overflow.
-pub fn DevicePtr.offset(p: DevicePtr, bytes: u64) -> DevicePtr fails { cuda.error.Error } {
-    if bytes > std.u64.MAX - p.addr { fail .InvalidArgument }
-    DevicePtr { addr: p.addr + bytes }
+/// Advances within the current range. A one-past view permits only empty copies.
+pub fn DevicePtr.offset(p: DevicePtr, bytes: u64) -> DevicePtr from { p } fails { cuda.error.Error } {
+    if bytes > p.bytes || bytes > std.u64.MAX - p.addr { fail .InvalidArgument }
+    DevicePtr { addr: p.addr + bytes, bytes: p.bytes - bytes, owner: p.owner }
 }
 
 /// Marker trait for plain-data element types that can be copied host ↔ device (`@repr(C)` `Copy`
@@ -54,12 +63,14 @@ priv fn checked_bytes<T>(n: u64) -> u64 fails { cuda.error.Error } {
 /// An owned device allocation. `bytes` is the byte length (`len()` is an element count for `T`).
 /// Linear: release with `DeviceBuffer.free(d, move b)` or `DeviceBuffer.free_async(d, move b, stream)`.
 pub linear struct DeviceBuffer<T> {
-    priv ptr: DevicePtr
+    priv ptr: u64
     priv bytes: u64
 }
 
 /// Raw device pointer.
-pub fn DeviceBuffer.ptr<T>(b: DeviceBuffer<T>) -> DevicePtr { b.ptr }
+pub fn DeviceBuffer.ptr<T>(b: DeviceBuffer<T>) -> DevicePtr {
+    DevicePtr { addr: b.ptr, bytes: b.bytes, owner: .Some(b.ptr) }
+}
 
 /// Byte length.
 pub fn DeviceBuffer.byte_len<T>(b: DeviceBuffer<T>) -> u64 { b.bytes }
@@ -75,7 +86,7 @@ pub fn DeviceBuffer.uninitialized<T: DeviceCopy>(d: cuda.sys.Driver, n: u64) -> 
     let raw: u64 = 0u64
     cuda.error.check(cuda.sys.cuMemAlloc_v2(d, mut raw, bytes))?
     if raw == 0u64 { fail .NullHandle { what: "CUdeviceptr" } }
-    DeviceBuffer { ptr: DevicePtr { addr: raw }, bytes }
+    DeviceBuffer { ptr: raw, bytes }
 }
 
 /// `cuMemAlloc_v2` + `cuMemsetD8_v2(0)` — zero-initialised device memory.
@@ -91,7 +102,7 @@ pub fn DeviceBuffer.zeroed<T: DeviceCopy>(d: cuda.sys.Driver, n: u64) -> DeviceB
         let _ = cuda.sys.cuMemFree_v2(d, raw)
         fail .Cuda { code: rc.to_u32() }
     }
-    DeviceBuffer { ptr: DevicePtr { addr: raw }, bytes }
+    DeviceBuffer { ptr: raw, bytes }
 }
 
 /// `cuMemAllocAsync` — stream-ordered allocation (freed with `free_async`).
@@ -102,7 +113,7 @@ pub fn DeviceBuffer.alloc_async<T: DeviceCopy>(d: cuda.sys.Driver, n: u64, strea
     let raw: u64 = 0u64
     cuda.error.check(cuda.sys.cuMemAllocAsync(d, mut raw, bytes, stream.raw()))?
     if raw == 0u64 { fail .NullHandle { what: "CUdeviceptr" } }
-    DeviceBuffer { ptr: DevicePtr { addr: raw }, bytes }
+    DeviceBuffer { ptr: raw, bytes }
 }
 
 /// Allocates and copies `src` bytes into a fresh device buffer.
@@ -119,7 +130,7 @@ pub fn DeviceBuffer.from_bytes<T: DeviceCopy>(d: cuda.sys.Driver, src: [u8]) -> 
         let _ = cuda.sys.cuMemFree_v2(d, raw)
         fail .Cuda { code: rc.to_u32() }
     }
-    DeviceBuffer { ptr: DevicePtr { addr: raw }, bytes }
+    DeviceBuffer { ptr: raw, bytes }
 }
 
 /// `cuMemcpyHtoD_v2`: copies `src` bytes into the buffer at `byte_offset`.
@@ -128,7 +139,7 @@ pub fn DeviceBuffer.copy_from_bytes<T>(d: cuda.sys.Driver, b: DeviceBuffer<T>, b
     let n = src.len()
     if byte_offset > b.bytes || n > b.bytes - byte_offset { fail .InvalidArgument }
     if n == 0u64 { return }
-    cuda.error.check(cuda.sys.cuMemcpyHtoD_v2(d, b.ptr.addr + byte_offset, src, n))?
+    cuda.error.check(cuda.sys.cuMemcpyHtoD_v2(d, b.ptr + byte_offset, src, n))?
 }
 
 /// `cuMemcpyDtoH_v2`: copies bytes out of the buffer at `byte_offset`.
@@ -137,7 +148,7 @@ pub fn DeviceBuffer.copy_to_bytes<T>(d: cuda.sys.Driver, b: DeviceBuffer<T>, byt
     let n = dst.len()
     if byte_offset > b.bytes || n > b.bytes - byte_offset { fail .InvalidArgument }
     if n == 0u64 { return }
-    cuda.error.check(cuda.sys.cuMemcpyDtoH_v2(d, mut dst, b.ptr.addr + byte_offset, n))?
+    cuda.error.check(cuda.sys.cuMemcpyDtoH_v2(d, mut dst, b.ptr + byte_offset, n))?
 }
 
 /// `cuMemcpyHtoDAsync_v2`.
@@ -146,7 +157,7 @@ pub fn DeviceBuffer.copy_from_bytes_async<T>(d: cuda.sys.Driver, b: DeviceBuffer
     let n = src.len()
     if byte_offset > b.bytes || n > b.bytes - byte_offset { fail .InvalidArgument }
     if n == 0u64 { return }
-    cuda.error.check(cuda.sys.cuMemcpyHtoDAsync_v2(d, b.ptr.addr + byte_offset, src, n, stream.raw()))?
+    cuda.error.check(cuda.sys.cuMemcpyHtoDAsync_v2(d, b.ptr + byte_offset, src, n, stream.raw()))?
 }
 
 /// `cuMemcpyDtoHAsync_v2`.
@@ -155,27 +166,27 @@ pub fn DeviceBuffer.copy_to_bytes_async<T>(d: cuda.sys.Driver, b: DeviceBuffer<T
     let n = dst.len()
     if byte_offset > b.bytes || n > b.bytes - byte_offset { fail .InvalidArgument }
     if n == 0u64 { return }
-    cuda.error.check(cuda.sys.cuMemcpyDtoHAsync_v2(d, mut dst, b.ptr.addr + byte_offset, n, stream.raw()))?
+    cuda.error.check(cuda.sys.cuMemcpyDtoHAsync_v2(d, mut dst, b.ptr + byte_offset, n, stream.raw()))?
 }
 
 /// `cuMemsetD8_v2` over the whole buffer.
 pub fn DeviceBuffer.fill8<T>(d: cuda.sys.Driver, b: DeviceBuffer<T>, value: u8)
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
-    cuda.error.check(cuda.sys.cuMemsetD8_v2(d, b.ptr.addr, value, b.bytes))?
+    cuda.error.check(cuda.sys.cuMemsetD8_v2(d, b.ptr, value, b.bytes))?
 }
 
 /// `cuMemsetD16_v2` over the whole buffer (byte length must be a multiple of 2).
 pub fn DeviceBuffer.fill16<T>(d: cuda.sys.Driver, b: DeviceBuffer<T>, value: u16)
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
     if b.bytes % 2u64 != 0u64 { fail .InvalidArgument }
-    cuda.error.check(cuda.sys.cuMemsetD16_v2(d, b.ptr.addr, value, b.bytes / 2u64))?
+    cuda.error.check(cuda.sys.cuMemsetD16_v2(d, b.ptr, value, b.bytes / 2u64))?
 }
 
 /// `cuMemsetD32_v2` over the whole buffer (byte length must be a multiple of 4).
 pub fn DeviceBuffer.fill32<T>(d: cuda.sys.Driver, b: DeviceBuffer<T>, value: u32)
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
     if b.bytes % 4u64 != 0u64 { fail .InvalidArgument }
-    cuda.error.check(cuda.sys.cuMemsetD32_v2(d, b.ptr.addr, value, b.bytes / 4u64))?
+    cuda.error.check(cuda.sys.cuMemsetD32_v2(d, b.ptr, value, b.bytes / 4u64))?
 }
 
 /// `cuMemFree_v2`. Consumes the buffer.
@@ -183,7 +194,7 @@ pub fn DeviceBuffer.free<T>(d: cuda.sys.Driver, move b: DeviceBuffer<T>)
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
     let DeviceBuffer { ptr, bytes } = move b
     let _ = bytes
-    cuda.error.check(cuda.sys.cuMemFree_v2(d, ptr.addr))?
+    cuda.error.check(cuda.sys.cuMemFree_v2(d, ptr))?
 }
 
 /// `cuMemFreeAsync` — stream-ordered free (pair with `alloc_async`).
@@ -191,14 +202,15 @@ pub fn DeviceBuffer.free_async<T>(d: cuda.sys.Driver, move b: DeviceBuffer<T>, s
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
     let DeviceBuffer { ptr, bytes } = move b
     let _ = bytes
-    cuda.error.check(cuda.sys.cuMemFreeAsync(d, ptr.addr, stream.raw()))?
+    cuda.error.check(cuda.sys.cuMemFreeAsync(d, ptr, stream.raw()))?
 }
 
-// ---- free functions over raw DevicePtr ----
+// ---- bounded device views ----
 
 /// `cuMemcpyHtoD_v2` for byte slices.
 pub fn memcpy_htod(d: cuda.sys.Driver, dst: DevicePtr, src: [u8])
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    if src.len() > dst.bytes { fail .InvalidArgument }
     if src.len() == 0u64 { return }
     cuda.error.check(cuda.sys.cuMemcpyHtoD_v2(d, dst.addr, src, src.len()))?
 }
@@ -206,6 +218,7 @@ pub fn memcpy_htod(d: cuda.sys.Driver, dst: DevicePtr, src: [u8])
 /// `cuMemcpyDtoH_v2` for byte slices.
 pub fn memcpy_dtoh(d: cuda.sys.Driver, src: DevicePtr, mut dst: [u8])
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    if dst.len() > src.bytes { fail .InvalidArgument }
     if dst.len() == 0u64 { return }
     cuda.error.check(cuda.sys.cuMemcpyDtoH_v2(d, mut dst, src.addr, dst.len()))?
 }
@@ -213,6 +226,7 @@ pub fn memcpy_dtoh(d: cuda.sys.Driver, src: DevicePtr, mut dst: [u8])
 /// `cuMemcpyDtoD_v2`.
 pub fn memcpy_dtod(d: cuda.sys.Driver, dst: DevicePtr, src: DevicePtr, bytes: u64)
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    if bytes > dst.bytes || bytes > src.bytes { fail .InvalidArgument }
     if bytes == 0u64 { return }
     cuda.error.check(cuda.sys.cuMemcpyDtoD_v2(d, dst.addr, src.addr, bytes))?
 }
@@ -220,6 +234,7 @@ pub fn memcpy_dtod(d: cuda.sys.Driver, dst: DevicePtr, src: DevicePtr, bytes: u6
 /// `cuMemcpyDtoDAsync_v2`.
 pub fn memcpy_dtod_async(d: cuda.sys.Driver, dst: DevicePtr, src: DevicePtr, bytes: u64,
     stream: cuda.stream.StreamRef) needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    if bytes > dst.bytes || bytes > src.bytes { fail .InvalidArgument }
     if bytes == 0u64 { return }
     cuda.error.check(cuda.sys.cuMemcpyDtoDAsync_v2(d, dst.addr, src.addr, bytes, stream.raw()))?
 }
@@ -248,7 +263,8 @@ pub struct Memcpy2D {
 }
 
 /// `cuMemcpy2D_v2` with a `CUDA_MEMCPY2D` descriptor built from `Memcpy2D`.
-pub fn memcpy_2d(d: cuda.sys.Driver, c: Memcpy2D) needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+/// The raw addresses and pitches must describe live, sufficiently large ranges.
+pub fn memcpy_2d(d: cuda.sys.Driver, c: Memcpy2D) needs { std.Unsafe, cuda.sys.CuCall } fails { cuda.error.Error } {
     let sys = cuda.sys.CUDA_MEMCPY2D {
         src_x_in_bytes: c.src_x_in_bytes,
         src_y: c.src_y,
@@ -286,10 +302,15 @@ pub fn mem_get_info(d: cuda.sys.Driver) -> MemInfo needs { cuda.sys.CuCall } fai
 }
 
 /// Pitched allocation (`cuMemAllocPitch_v2`).
-@derive(Copy, Eq)
-pub struct PitchedAlloc {
-    pub ptr: DevicePtr
+pub linear struct PitchedAlloc {
+    priv addr: u64
+    priv bytes: u64
     pub pitch: u64
+}
+
+/// Borrow the complete pitched allocation, including row padding.
+pub fn PitchedAlloc.ptr(b: PitchedAlloc) -> DevicePtr {
+    DevicePtr { addr: b.addr, bytes: b.bytes, owner: .Some(b.addr) }
 }
 
 /// `cuMemAllocPitch_v2` — free with `free_pitched` (same `cuMemFree_v2`).
@@ -299,13 +320,18 @@ pub fn malloc_pitched(d: cuda.sys.Driver, width_bytes: u64, height: u64, elem_by
     let pitch: u64 = 0u64
     cuda.error.check(cuda.sys.cuMemAllocPitch_v2(d, mut raw, mut pitch, width_bytes, height, elem_bytes))?
     if raw == 0u64 { fail .NullHandle { what: "CUdeviceptr" } }
-    PitchedAlloc { ptr: DevicePtr { addr: raw }, pitch }
+    if pitch == 0u64 || height > std.u64.MAX / pitch {
+        let _ = cuda.sys.cuMemFree_v2(d, raw)
+        fail .InvalidArgument
+    }
+    PitchedAlloc { addr: raw, bytes: pitch * height, pitch }
 }
 
-/// `cuMemFree_v2` for a pointer from `malloc_pitched`.
-pub fn free_pitched(d: cuda.sys.Driver, ptr: DevicePtr)
+/// cuMemFree_v2 consumes only the original pitched allocation.
+pub fn free_pitched(d: cuda.sys.Driver, move b: PitchedAlloc)
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
-    cuda.error.check(cuda.sys.cuMemFree_v2(d, ptr.addr))?
+    let PitchedAlloc { addr, .. } = move b
+    cuda.error.check(cuda.sys.cuMemFree_v2(d, addr))?
 }
 
 // ---- typed host slices (one op set per element type; Blood cannot view [T] as [u8]) ----
@@ -313,85 +339,109 @@ pub fn free_pitched(d: cuda.sys.Driver, ptr: DevicePtr)
 /// `cuMemcpyHtoD_v2` for `[f32]`.
 pub fn copy_htod_f32(d: cuda.sys.Driver, dst: DevicePtr, src: [f32])
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let bytes = checked_bytes<f32>(src.len())?
+    if bytes > dst.bytes { fail .InvalidArgument }
     if src.len() == 0u64 { return }
-    cuda.error.check(cuda.sys.cuMemcpyHtoD_v2_f32(d, dst.addr, src, src.len() * 4u64))?
+    cuda.error.check(cuda.sys.cuMemcpyHtoD_v2_f32(d, dst.addr, src, bytes))?
 }
 
 /// `cuMemcpyDtoH_v2` for `[f32]`.
 pub fn copy_dtoh_f32(d: cuda.sys.Driver, src: DevicePtr, mut dst: [f32])
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let bytes = checked_bytes<f32>(dst.len())?
+    if bytes > src.bytes { fail .InvalidArgument }
     if dst.len() == 0u64 { return }
-    cuda.error.check(cuda.sys.cuMemcpyDtoH_v2_f32(d, mut dst, src.addr, dst.len() * 4u64))?
+    cuda.error.check(cuda.sys.cuMemcpyDtoH_v2_f32(d, mut dst, src.addr, bytes))?
 }
 
 /// `cuMemcpyHtoDAsync_v2` for `[f32]`.
 pub fn copy_htod_f32_async(d: cuda.sys.Driver, dst: DevicePtr, src: [f32], stream: cuda.stream.StreamRef)
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let bytes = checked_bytes<f32>(src.len())?
+    if bytes > dst.bytes { fail .InvalidArgument }
     if src.len() == 0u64 { return }
-    cuda.error.check(cuda.sys.cuMemcpyHtoDAsync_v2_f32(d, dst.addr, src, src.len() * 4u64, stream.raw()))?
+    cuda.error.check(cuda.sys.cuMemcpyHtoDAsync_v2_f32(d, dst.addr, src, bytes, stream.raw()))?
 }
 
 /// `cuMemcpyDtoHAsync_v2` for `[f32]`.
 pub fn copy_dtoh_f32_async(d: cuda.sys.Driver, src: DevicePtr, mut dst: [f32], stream: cuda.stream.StreamRef)
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let bytes = checked_bytes<f32>(dst.len())?
+    if bytes > src.bytes { fail .InvalidArgument }
     if dst.len() == 0u64 { return }
-    cuda.error.check(cuda.sys.cuMemcpyDtoHAsync_v2_f32(d, mut dst, src.addr, dst.len() * 4u64, stream.raw()))?
+    cuda.error.check(cuda.sys.cuMemcpyDtoHAsync_v2_f32(d, mut dst, src.addr, bytes, stream.raw()))?
 }
 
 /// `cuMemcpyHtoD_v2` for `[f64]`.
 pub fn copy_htod_f64(d: cuda.sys.Driver, dst: DevicePtr, src: [f64])
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let bytes = checked_bytes<f64>(src.len())?
+    if bytes > dst.bytes { fail .InvalidArgument }
     if src.len() == 0u64 { return }
-    cuda.error.check(cuda.sys.cuMemcpyHtoD_v2_f64(d, dst.addr, src, src.len() * 8u64))?
+    cuda.error.check(cuda.sys.cuMemcpyHtoD_v2_f64(d, dst.addr, src, bytes))?
 }
 
 /// `cuMemcpyDtoH_v2` for `[f64]`.
 pub fn copy_dtoh_f64(d: cuda.sys.Driver, src: DevicePtr, mut dst: [f64])
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let bytes = checked_bytes<f64>(dst.len())?
+    if bytes > src.bytes { fail .InvalidArgument }
     if dst.len() == 0u64 { return }
-    cuda.error.check(cuda.sys.cuMemcpyDtoH_v2_f64(d, mut dst, src.addr, dst.len() * 8u64))?
+    cuda.error.check(cuda.sys.cuMemcpyDtoH_v2_f64(d, mut dst, src.addr, bytes))?
 }
 
 /// `cuMemcpyHtoD_v2` for `[u32]`.
 pub fn copy_htod_u32(d: cuda.sys.Driver, dst: DevicePtr, src: [u32])
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let bytes = checked_bytes<u32>(src.len())?
+    if bytes > dst.bytes { fail .InvalidArgument }
     if src.len() == 0u64 { return }
-    cuda.error.check(cuda.sys.cuMemcpyHtoD_v2_u32(d, dst.addr, src, src.len() * 4u64))?
+    cuda.error.check(cuda.sys.cuMemcpyHtoD_v2_u32(d, dst.addr, src, bytes))?
 }
 
 /// `cuMemcpyDtoH_v2` for `[u32]`.
 pub fn copy_dtoh_u32(d: cuda.sys.Driver, src: DevicePtr, mut dst: [u32])
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let bytes = checked_bytes<u32>(dst.len())?
+    if bytes > src.bytes { fail .InvalidArgument }
     if dst.len() == 0u64 { return }
-    cuda.error.check(cuda.sys.cuMemcpyDtoH_v2_u32(d, mut dst, src.addr, dst.len() * 4u64))?
+    cuda.error.check(cuda.sys.cuMemcpyDtoH_v2_u32(d, mut dst, src.addr, bytes))?
 }
 
 /// `cuMemcpyHtoD_v2` for `[u64]`.
 pub fn copy_htod_u64(d: cuda.sys.Driver, dst: DevicePtr, src: [u64])
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let bytes = checked_bytes<u64>(src.len())?
+    if bytes > dst.bytes { fail .InvalidArgument }
     if src.len() == 0u64 { return }
-    cuda.error.check(cuda.sys.cuMemcpyHtoD_v2_u64(d, dst.addr, src, src.len() * 8u64))?
+    cuda.error.check(cuda.sys.cuMemcpyHtoD_v2_u64(d, dst.addr, src, bytes))?
 }
 
 /// `cuMemcpyDtoH_v2` for `[u64]`.
 pub fn copy_dtoh_u64(d: cuda.sys.Driver, src: DevicePtr, mut dst: [u64])
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let bytes = checked_bytes<u64>(dst.len())?
+    if bytes > src.bytes { fail .InvalidArgument }
     if dst.len() == 0u64 { return }
-    cuda.error.check(cuda.sys.cuMemcpyDtoH_v2_u64(d, mut dst, src.addr, dst.len() * 8u64))?
+    cuda.error.check(cuda.sys.cuMemcpyDtoH_v2_u64(d, mut dst, src.addr, bytes))?
 }
 
 /// `cuMemcpyHtoD_v2` for `[i32]`.
 pub fn copy_htod_i32(d: cuda.sys.Driver, dst: DevicePtr, src: [i32])
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let bytes = checked_bytes<i32>(src.len())?
+    if bytes > dst.bytes { fail .InvalidArgument }
     if src.len() == 0u64 { return }
-    cuda.error.check(cuda.sys.cuMemcpyHtoD_v2_i32(d, dst.addr, src, src.len() * 4u64))?
+    cuda.error.check(cuda.sys.cuMemcpyHtoD_v2_i32(d, dst.addr, src, bytes))?
 }
 
 /// `cuMemcpyDtoH_v2` for `[i32]`.
 pub fn copy_dtoh_i32(d: cuda.sys.Driver, src: DevicePtr, mut dst: [i32])
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let bytes = checked_bytes<i32>(dst.len())?
+    if bytes > src.bytes { fail .InvalidArgument }
     if dst.len() == 0u64 { return }
-    cuda.error.check(cuda.sys.cuMemcpyDtoH_v2_i32(d, mut dst, src.addr, dst.len() * 4u64))?
+    cuda.error.check(cuda.sys.cuMemcpyDtoH_v2_i32(d, mut dst, src.addr, bytes))?
 }
 
 // ---- pinned (locked) host memory: cuMemAllocHost_v2 / cuMemFreeHost ----
@@ -495,6 +545,7 @@ pub fn MemLocation.host() -> MemLocation {
 /// `cuMemAdvise_v2(ptr, count, advice, CUmemLocation)`.
 pub fn mem_advise(d: cuda.sys.Driver, ptr: DevicePtr, bytes: u64, advice: MemoryAdvise, loc: MemLocation)
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    if bytes > ptr.bytes { fail .InvalidArgument }
     let sloc = cuda.sys.CUmemLocation { kind: loc.kind, id: loc.id }
     cuda.error.check(cuda.sys.cuMemAdvise_v2(d, ptr.addr, bytes, advice.code(), sloc))?
 }
@@ -502,6 +553,7 @@ pub fn mem_advise(d: cuda.sys.Driver, ptr: DevicePtr, bytes: u64, advice: Memory
 /// `cuMemPrefetchAsync_v2(ptr, count, CUmemLocation, flags = 0, stream)`.
 pub fn mem_prefetch_async(d: cuda.sys.Driver, ptr: DevicePtr, bytes: u64, loc: MemLocation,
     stream: Option<cuda.stream.StreamRef>) needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    if bytes > ptr.bytes { fail .InvalidArgument }
     let sloc = cuda.sys.CUmemLocation { kind: loc.kind, id: loc.id }
     let s: u64 = match stream {
         .Some(r) => r.raw(),
@@ -513,12 +565,14 @@ pub fn mem_prefetch_async(d: cuda.sys.Driver, ptr: DevicePtr, bytes: u64, loc: M
 /// Managed memory (`cuMemAllocManaged`, `CU_MEM_ATTACH_GLOBAL`). Linear; freed with
 /// `cuMemFree_v2` via `UnifiedBuffer.free`.
 pub linear struct UnifiedBuffer {
-    priv ptr: DevicePtr
+    priv ptr: u64
     priv bytes: u64
 }
 
 /// Raw device pointer of the managed allocation.
-pub fn UnifiedBuffer.ptr(b: UnifiedBuffer) -> DevicePtr { b.ptr }
+pub fn UnifiedBuffer.ptr(b: UnifiedBuffer) -> DevicePtr {
+    DevicePtr { addr: b.ptr, bytes: b.bytes, owner: .Some(b.ptr) }
+}
 
 /// Byte length.
 pub fn UnifiedBuffer.bytes(b: UnifiedBuffer) -> u64 { b.bytes }
@@ -530,7 +584,7 @@ pub fn UnifiedBuffer.new(d: cuda.sys.Driver, bytes: u64) -> UnifiedBuffer
     let raw: u64 = 0u64
     cuda.error.check(cuda.sys.cuMemAllocManaged(d, mut raw, bytes, cuda.sys.CU_MEM_ATTACH_GLOBAL))?
     if raw == 0u64 { fail .NullHandle { what: "CUdeviceptr" } }
-    UnifiedBuffer { ptr: DevicePtr { addr: raw }, bytes }
+    UnifiedBuffer { ptr: raw, bytes }
 }
 
 /// Copies host bytes into the managed buffer (`cuMemcpyHtoD_v2`).
@@ -538,7 +592,7 @@ pub fn UnifiedBuffer.copy_from_bytes(d: cuda.sys.Driver, b: UnifiedBuffer, byte_
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
     if byte_offset > b.bytes || src.len() > b.bytes - byte_offset { fail .InvalidArgument }
     if src.len() == 0u64 { return }
-    cuda.error.check(cuda.sys.cuMemcpyHtoD_v2(d, b.ptr.addr + byte_offset, src, src.len()))?
+    cuda.error.check(cuda.sys.cuMemcpyHtoD_v2(d, b.ptr + byte_offset, src, src.len()))?
 }
 
 /// Copies bytes out of the managed buffer (`cuMemcpyDtoH_v2`).
@@ -546,20 +600,20 @@ pub fn UnifiedBuffer.copy_to_bytes(d: cuda.sys.Driver, b: UnifiedBuffer, byte_of
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
     if byte_offset > b.bytes || dst.len() > b.bytes - byte_offset { fail .InvalidArgument }
     if dst.len() == 0u64 { return }
-    cuda.error.check(cuda.sys.cuMemcpyDtoH_v2(d, mut dst, b.ptr.addr + byte_offset, dst.len()))?
+    cuda.error.check(cuda.sys.cuMemcpyDtoH_v2(d, mut dst, b.ptr + byte_offset, dst.len()))?
 }
 
 /// `cuMemAdvise_v2` over the whole managed buffer.
 pub fn UnifiedBuffer.advise(d: cuda.sys.Driver, b: UnifiedBuffer, advice: MemoryAdvise, loc: MemLocation)
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
     let sloc = cuda.sys.CUmemLocation { kind: loc.kind, id: loc.id }
-    cuda.error.check(cuda.sys.cuMemAdvise_v2(d, b.ptr.addr, b.bytes, advice.code(), sloc))?
+    cuda.error.check(cuda.sys.cuMemAdvise_v2(d, b.ptr, b.bytes, advice.code(), sloc))?
 }
 
 /// `cuMemPrefetchAsync_v2` over the whole managed buffer.
 pub fn UnifiedBuffer.prefetch_async(d: cuda.sys.Driver, b: UnifiedBuffer, loc: MemLocation,
     stream: Option<cuda.stream.StreamRef>) needs { cuda.sys.CuCall } fails { cuda.error.Error } {
-    mem_prefetch_async(d, b.ptr, b.bytes, loc, stream)?
+    mem_prefetch_async(d, UnifiedBuffer.ptr(b), b.bytes, loc, stream)?
 }
 
 /// `cuMemFree_v2` for a managed buffer. Consumes it.
@@ -567,5 +621,5 @@ pub fn UnifiedBuffer.free(d: cuda.sys.Driver, move b: UnifiedBuffer)
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
     let UnifiedBuffer { ptr, bytes } = move b
     let _ = bytes
-    cuda.error.check(cuda.sys.cuMemFree_v2(d, ptr.addr))?
+    cuda.error.check(cuda.sys.cuMemFree_v2(d, ptr))?
 }

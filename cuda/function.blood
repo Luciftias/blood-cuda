@@ -6,19 +6,24 @@
 /// `void** kernelParams` array (ADR 0008).
 namespace cuda.function;
 
-/// `CUfunction` (copyable handle; valid while its `Module` is loaded).
-@derive(Copy, Eq)
-@repr(transparent)
+/// Every copy borrows its module, including functions stored in graphs.
+@derive(Copy)
 pub struct Function {
     priv raw: u64
+    priv owner: view cuda.module.Module
 }
 
-/// Raw `CUfunction`.
+/// Raw `CUfunction`. Raw integers carry no lifetime information.
 pub fn Function.raw(f: Function) -> u64 { f.raw }
 
-/// Wraps a raw `CUfunction`. Advanced use: the value must come from `Module.function` (or an
-/// equivalent driver call); anything else is reported by the driver as an invalid handle.
-pub fn Function.from_raw(raw: u64) -> Function { Function { raw } }
+/// Looks up the handle on the same module that supplies its lifetime.
+pub fn Function.lookup(d: cuda.sys.Driver, m: cuda.module.Module, name: std.ffi.CStr) -> Function
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    let func: u64 = 0u64
+    cuda.error.check(cuda.sys.cuModuleGetFunction(d, mut func, m.raw(), name))?
+    if func == 0u64 { fail .NullHandle { what: "CUfunction" } }
+    Function { raw: func, owner: m }
+}
 
 /// Grid shape (`cuLaunchKernel` gridDimX/Y/Z).
 @derive(Copy, Eq)
@@ -72,6 +77,23 @@ pub const KERNEL_PARAMS_PTRS_BYTES: u64 = 512u64;
 /// Maximum number of arguments (`KERNEL_PARAMS_PTRS_BYTES / 8`).
 pub const KERNEL_PARAMS_MAX_ARGS: u64 = 64u64;
 
+/// Host argument kinds. CUDA metadata describes sizes but cannot distinguish e.g. f32 and u32.
+@derive(Copy, Eq)
+pub enum ParamKind { DevicePtr, U64, U32, I32, F32, F64, U16, U8 }
+
+priv fn width(kind: ParamKind) -> u64 {
+    match kind {
+        .U8 => 1u64
+        .U16 => 2u64
+        .U32 => 4u64
+        .I32 => 4u64
+        .F32 => 4u64
+        .F64 => 8u64
+        .U64 => 8u64
+        .DevicePtr => 8u64
+    }
+}
+
 /// Kernel argument arena: pinned host memory with a known address plus the `void**` pointer list.
 /// Linear: `KernelParams.close(d, move p)` frees the pinned allocation.
 pub linear struct KernelParams {
@@ -79,6 +101,8 @@ pub linear struct KernelParams {
     priv cap: u64
     priv used: u64
     priv ptrs: Vec<u64>
+    priv kinds: Vec<ParamKind>
+    priv devices: Vec<cuda.memory.DevicePtr>
 }
 
 /// `cuMemAllocHost_v2` arena (4096 bytes). Requires a current context.
@@ -87,11 +111,13 @@ pub fn KernelParams.new(d: cuda.sys.Driver) -> KernelParams
     let base: u64 = 0u64
     cuda.error.check(cuda.sys.cuMemAllocHost_v2(d, mut base, KERNEL_PARAMS_ARENA_BYTES))?
     if base == 0u64 { fail .NullHandle { what: "KernelParams arena" } }
-    KernelParams { base, cap: KERNEL_PARAMS_ARENA_BYTES, used: KERNEL_PARAMS_PTRS_BYTES, ptrs: Vec.new() }
+    KernelParams { base, cap: KERNEL_PARAMS_ARENA_BYTES, used: KERNEL_PARAMS_PTRS_BYTES,
+        ptrs: Vec.new(), kinds: Vec.new(), devices: Vec.new() }
 }
 
 /// Reserves `size` bytes at natural alignment `align`; returns the arena offset.
 priv fn reserve(mut p: KernelParams, size: u64, align: u64) -> u64 fails { cuda.error.Error } {
+    if p.ptrs.len() >= KERNEL_PARAMS_MAX_ARGS { fail .InvalidArgument }
     let at = (p.used + align - 1u64) / align * align
     if at > p.cap || size > p.cap - at { fail .InvalidArgument }
     p.used = at + size
@@ -112,11 +138,12 @@ pub fn KernelParams.ptrs_addr(p: KernelParams) -> u64 {
 
 /// Records a new argument slot address in both the arena pointer table and the `Vec<u64>` that
 /// `Function.launch` passes as `kernelParams`.
-priv fn record(mut p: KernelParams, addr: u64) needs { std.Unsafe } fails { cuda.error.Error } {
+priv fn record(mut p: KernelParams, addr: u64, kind: ParamKind) needs { std.Unsafe } fails { cuda.error.Error } {
     let idx = p.ptrs.len()
     if idx >= KERNEL_PARAMS_MAX_ARGS { fail .InvalidArgument }
     std.ffi.MutPtr.from_raw<u64>(p.base + idx * 8u64).write(addr)
     p.ptrs.push(addr)
+    p.kinds.push(kind)
 }
 
 /// Pushes a `u64` argument value.
@@ -125,7 +152,7 @@ pub fn KernelParams.push_u64(mut p: KernelParams, v: u64)
     let at = reserve(mut p, 8u64, 8u64)?
     let addr = p.base + at
     std.ffi.MutPtr.from_raw<u64>(addr).write(v)
-    record(mut p, addr)?
+    record(mut p, addr, .U64)?
 }
 
 /// Pushes a `u32` argument value.
@@ -134,7 +161,7 @@ pub fn KernelParams.push_u32(mut p: KernelParams, v: u32)
     let at = reserve(mut p, 4u64, 4u64)?
     let addr = p.base + at
     std.ffi.MutPtr.from_raw<u32>(addr).write(v)
-    record(mut p, addr)?
+    record(mut p, addr, .U32)?
 }
 
 /// Pushes an `i32` argument value.
@@ -143,7 +170,7 @@ pub fn KernelParams.push_i32(mut p: KernelParams, v: i32)
     let at = reserve(mut p, 4u64, 4u64)?
     let addr = p.base + at
     std.ffi.MutPtr.from_raw<i32>(addr).write(v)
-    record(mut p, addr)?
+    record(mut p, addr, .I32)?
 }
 
 /// Pushes an `f32` argument value.
@@ -152,7 +179,7 @@ pub fn KernelParams.push_f32(mut p: KernelParams, v: f32)
     let at = reserve(mut p, 4u64, 4u64)?
     let addr = p.base + at
     std.ffi.MutPtr.from_raw<f32>(addr).write(v)
-    record(mut p, addr)?
+    record(mut p, addr, .F32)?
 }
 
 /// Pushes an `f64` argument value.
@@ -161,7 +188,7 @@ pub fn KernelParams.push_f64(mut p: KernelParams, v: f64)
     let at = reserve(mut p, 8u64, 8u64)?
     let addr = p.base + at
     std.ffi.MutPtr.from_raw<f64>(addr).write(v)
-    record(mut p, addr)?
+    record(mut p, addr, .F64)?
 }
 
 /// Pushes a `u16` argument value.
@@ -170,7 +197,7 @@ pub fn KernelParams.push_u16(mut p: KernelParams, v: u16)
     let at = reserve(mut p, 2u64, 2u64)?
     let addr = p.base + at
     std.ffi.MutPtr.from_raw<u16>(addr).write(v)
-    record(mut p, addr)?
+    record(mut p, addr, .U16)?
 }
 
 /// Pushes a `u8` argument value.
@@ -179,23 +206,53 @@ pub fn KernelParams.push_u8(mut p: KernelParams, v: u8)
     let at = reserve(mut p, 1u64, 1u64)?
     let addr = p.base + at
     std.ffi.MutPtr.from_raw<u8>(addr).write(v)
-    record(mut p, addr)?
+    record(mut p, addr, .U8)?
 }
 
 /// Pushes a device pointer argument (an 8-byte `CUdeviceptr` slot).
 pub fn KernelParams.push_device_ptr(mut p: KernelParams, v: cuda.memory.DevicePtr)
     needs { std.Unsafe } fails { cuda.error.Error } {
-    KernelParams.push_u64(mut p, v.raw())?
+    let at = reserve(mut p, 8u64, 8u64)?
+    let addr = p.base + at
+    std.ffi.MutPtr.from_raw<u64>(addr).write(v.raw())
+    record(mut p, addr, .DevicePtr)?
+    p.devices.push(v)
 }
 
 /// `cuMemFreeHost`. Consumes the arena.
 pub fn KernelParams.close(d: cuda.sys.Driver, move p: KernelParams)
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
-    let KernelParams { base, cap, used, ptrs } = move p
-    let _ = cap
-    let _ = used
-    let _ = ptrs
+    let KernelParams { base, .. } = move p
     cuda.error.check(cuda.sys.cuMemFreeHost(d, base))?
+}
+
+/// Compare with a known kernel signature, including types of the same width.
+pub fn KernelParams.validate(p: KernelParams, expected: [ParamKind]) fails { cuda.error.Error } {
+    if p.count() != expected.len() { fail .InvalidArgument }
+    for i in 0..p.count() {
+        if p.kinds[i] != expected[i] { fail .InvalidArgument }
+    }
+}
+
+/// Check the actual function ABI before CUDA can read the argument table.
+/// cuda.h 13.0.96, cuFuncGetParamInfo returns CUDA_ERROR_INVALID_VALUE past the last parameter.
+pub fn Function.validate_launch(d: cuda.sys.Driver, f: Function, grid: Grid, block: Block, params: KernelParams)
+    needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    if grid.gx == 0u32 || grid.gy == 0u32 || grid.gz == 0u32 ||
+        block.bx == 0u32 || block.by == 0u32 || block.bz == 0u32 { fail .InvalidArgument }
+    let i: u64 = 0u64
+    while i <= params.count() {
+        let offset: u64 = 0u64
+        let size: u64 = 0u64
+        let rc = cuda.sys.cuFuncGetParamInfo(d, f.raw, i, mut offset, mut size)
+        if rc == cuda.error.CuResult.InvalidValue.code().to_i32() {
+            if i == params.count() { return }
+            fail .InvalidArgument
+        }
+        cuda.error.check(rc)?
+        if i == params.count() || size != width(params.kinds[i]) { fail .InvalidArgument }
+        i += 1u64
+    }
 }
 
 /// `cuLaunchKernel` — queues the kernel on `stream` (`None` = legacy default stream).
@@ -203,6 +260,7 @@ pub fn KernelParams.close(d: cuda.sys.Driver, move p: KernelParams)
 pub fn Function.launch(d: cuda.sys.Driver, f: Function, grid: Grid, block: Block, shared_mem: u32,
     stream: Option<cuda.stream.StreamRef>, params: KernelParams)
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    Function.validate_launch(d, f, grid, block, params)?
     let s: u64 = match stream {
         .Some(r) => r.raw(),
         .None => 0u64,

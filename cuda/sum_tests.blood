@@ -46,7 +46,11 @@ done:
 
 test "M1: sum kernel end-to-end with DeviceBuffer, KernelParams and events" {
     provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -109,7 +113,11 @@ test "M1: sum kernel end-to-end with DeviceBuffer, KernelParams and events" {
 
 test "M1: Module.from_ptx_with (OptLevel 0), module attribute and function attributes" {
     provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -135,7 +143,11 @@ test "M1: Module.from_ptx_with (OptLevel 0), module attribute and function attri
 
 test "M1: non-blocking stream launch, query, wait_event and flags" {
     provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -190,7 +202,11 @@ test "M1: non-blocking stream launch, query, wait_event and flags" {
 
 test "M1: cuMemcpy2D_v2 device-to-device round-trip through the CUDA_MEMCPY2D struct" {
     provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -237,7 +253,11 @@ test "M1: cuMemcpy2D_v2 device-to-device round-trip through the CUDA_MEMCPY2D st
 
 test "M1: cuLinkCreate_v2 / cuLinkAddData_v2 / cuLinkComplete JIT-links PTX into a loadable cubin" {
     provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -263,7 +283,11 @@ test "M1: cuLinkCreate_v2 / cuLinkAddData_v2 / cuLinkComplete JIT-links PTX into
 
 test "M1: async allocation, fills, mem_get_info, locked and managed memory" {
     provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -273,7 +297,7 @@ test "M1: async allocation, fills, mem_get_info, locked and managed memory" {
         cuda.context.Context.set_current(d, pref)?
 
         let info = cuda.memory.mem_get_info(d)?
-        assert info.total == 6442319872u64
+        assert info.total > 0u64
         assert info.free > 0u64
 
         let ab = cuda.memory.DeviceBuffer.alloc_async<u32>(d, 256u64, cuda.stream.StreamRef.none())?
@@ -320,7 +344,11 @@ test "M1: async allocation, fills, mem_get_info, locked and managed memory" {
 
 test "M1: loading a garbage cubin fails with a CUresult error (no trap)" {
     provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?

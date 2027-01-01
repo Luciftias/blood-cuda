@@ -191,7 +191,7 @@ pub fn Module.from_cubin(d: Driver, bytes: [u8]) -> Module fails { Error }      
 pub fn Module.from_fatbin(d: Driver, bytes: [u8]) -> Module fails { Error }
 pub fn Module.from_ptx_with(d: Driver, ptx: str, opts: [ModuleJitOption]) -> Module fails { Error } // cuModuleLoadDataEx
 
-pub fn Module.function(d: Driver, m: Module, name: str) -> Function fails { Error }   // cuModuleGetFunction
+pub fn Module.function(d: Driver, m: Module, name: std.ffi.CStr) -> Function fails { Error }   // cuModuleGetFunction
 pub fn Module.global(d: Driver, m: Module, name: str) -> DeviceSlice fails { Error }  // cuModuleGetGlobal_v2
 pub fn Module.unload(d: Driver, move m: Module) -> () fails { Error }                 // cuModuleUnload
 ```
@@ -208,8 +208,8 @@ sizes via companion options ([abi.md §5](abi.md#5-structs)).
 ### `cuda.function` — kernels
 
 ```blood
-@derive(Copy, Eq) @repr(transparent)
-pub struct Function { priv raw: u64 }          // CUfunction — valid while its Module is alive
+@derive(Copy)
+pub struct Function { priv raw: u64, priv owner: view Module }
 
 @derive(Copy, Eq)
 pub struct Grid { priv x: u32, priv y: u32, priv z: u32 }
@@ -225,13 +225,14 @@ pub fn Block.xyz(x: u32, y: u32, z: u32) -> Block
 
 /// Host arena with a known address (pinned host memory, cuMemAllocHost_v2) holding one slot per
 /// kernel argument plus the void** pointer array. Linear: it owns the pinned allocation.
-linear struct KernelParams { priv base: u64, priv slots: Vec<u64> /* offsets */ }
+linear struct KernelParams { /* arena, slot addresses, kinds and device borrows */ }
+pub enum ParamKind { DevicePtr, U64, U32, I32, F32, F64, U16, U8 }
 
 pub fn KernelParams.new(d: Driver) -> KernelParams fails { Error }
-pub fn KernelParams.push<T: DeviceCopy>(d: Driver, mut p: KernelParams, move value: T) -> () fails { Error }
-pub fn KernelParams.push_device_ptr(mut p: KernelParams, ptr: DevicePtr) -> () fails { Error }
-pub fn KernelParams.push_unified_ptr(mut p: KernelParams, ptr: UnifiedPtr) -> () fails { Error }
-pub fn KernelParams.len(p: KernelParams) -> u64
+pub fn KernelParams.push_u32(mut p: KernelParams, v: u32) needs { std.Unsafe } fails { Error }
+pub fn KernelParams.push_device_ptr(mut p: KernelParams, ptr: DevicePtr) needs { std.Unsafe } fails { Error }
+pub fn KernelParams.count(p: KernelParams) -> u64
+pub fn KernelParams.validate(p: KernelParams, expected: [ParamKind]) fails { Error }
 pub fn KernelParams.close(d: Driver, move p: KernelParams) -> () fails { Error }
 
 pub fn Function.launch(
@@ -252,10 +253,12 @@ pub fn Function.suggested_launch_config(d: Driver, f: Function, dyn_smem: u64) -
 pub fn Function.available_dynamic_smem(d: Driver, f: Function, block: Block, dyn_smem: u64) -> i32 fails { Error }
 ```
 
-`KernelParams` is a **bet until the M0 spike** (see [ADR 0008](decisions/0008-kernel-params.md)):
-the pinned-arena design above needs no address-of operator; if the spike shows Blood can take the
-address of a local or slice element (an `@indirect` op with `mut x: T`, or an address intrinsic),
-the arena can become a plain `Vec<u8>` and `KernelParams` stops being linear.
+The linear arena holds up to 64 arguments. Both `Function.launch` and `Graph.add_kernel_node`
+call `Function.validate_launch` for dimensions, arity and ABI widths. CUDA cannot tell a
+pointer from a u64 or an f32 from a u32 here. For known kernels define a typed host
+function and call `KernelParams.validate` as in [add_kernel](../examples/add_kernel/main.blood).
+Device pointer slots retain the original borrow. Keep graphs, their modules, argument
+arenas and referenced buffers live until execution completes.
 
 ### `cuda.stream`, `cuda.event`
 
@@ -264,8 +267,8 @@ the arena can become a plain `Vec<u8>` and `KernelParams` stops being linear.
 pub struct StreamFlags { priv bits: u32 }        // bit 0: NON_BLOCKING
 @repr(transparent)
 linear struct Stream { priv raw: u64 }
-@derive(Copy) @repr(transparent)
-pub struct StreamRef { priv raw: u64 }           // non-owning borrow token
+@derive(Copy)
+pub struct StreamRef { priv raw: u64, priv owner: Option<view Stream> }
 
 pub fn Stream.create(d: Driver, flags: StreamFlags) -> Stream fails { Error }            // cuStreamCreateWithPriority(flags, 0)
 pub fn Stream.create_with_priority(d: Driver, flags: StreamFlags, priority: i32) -> Stream fails { Error }
@@ -279,7 +282,7 @@ pub fn Stream.sync_policy(d: Driver, s: Stream) -> u32 fails { Error }          
 pub fn Stream.write_value32(d: Driver, s: Stream, addr: u64, value: u32, flags: u32) -> () fails { Error }  // cuStreamWriteValue32_v2
 pub fn Stream.wait_value32(d: Driver, s: Stream, addr: u64, value: u32, flags: u32) -> () fails { Error }   // cuStreamWaitValue32_v2 (GEQ/EQ/AND/NOR)
 pub fn Stream.write_value64 / wait_value64(d, s, addr: u64, value: u64, flags: u32) -> () fails { Error }   // 64-bit: NOT_SUPPORTED (801) on driver 582.66 / WDDM
-pub fn Stream.add_callback(d: Driver, s: Stream, user_data: u64) -> () fails { Error } needs { StreamCb }  // cuStreamAddCallback -> cuda.stream.stream_callback (@c_fn)
+pub fn Stream.add_callback(d: Driver, s: Stream, user_data: u64) -> () needs { std.Unsafe, CuCall, StreamCb } fails { Error }  // cuStreamAddCallback -> cuda.stream.stream_callback (@c_fn)
 pub struct BatchOps                                    // CUstreamBatchMemOpParams[] (6 u64 words each)
 pub fn BatchOps.new() -> BatchOps / write32(mut b, addr, value, flags) / wait32(mut b, addr, value, flags) / barrier_gpu(mut b) / count(b) -> u32
 pub fn Stream.batch_mem_op(d: Driver, s: Stream, b: BatchOps, flags: u32) -> () fails { Error }            // cuStreamBatchMemOp_v2
@@ -299,20 +302,29 @@ pub fn Event.elapsed_f32(d: Driver, start: Event, end: Event) -> f32 fails { Err
 pub fn Event.close(d: Driver, move e: Event) -> () fails { Error }           // cuEventDestroy_v2
 ```
 
+For `Stream.add_callback`, supply zero or an aligned writable host u32 reserved exclusively
+until the stream finishes, including on error paths.
+
 ### `cuda.memory`
 
+Checked byte and typed copies use the remaining byte count after each offset.
+`DevicePtr.from_raw` requires the caller to establish the real extent and lifetime.
+The 2D descriptor contains raw addresses, so `memcpy_2d` requires `std.Unsafe`.
+`malloc_pitched` returns a linear `PitchedAlloc`. Borrow with `allocation.ptr()`
+and release with `free_pitched(d, move allocation)`.
+
 ```blood
-@derive(Copy, Eq) @repr(transparent)
-pub struct DevicePtr { priv addr: u64 }          // CUdeviceptr newtype
-pub fn DevicePtr.from_raw(addr: u64) -> DevicePtr needs { std.Unsafe }
+@derive(Copy)
+pub struct DevicePtr { priv addr: u64, priv bytes: u64, priv owner: Option<view u64> }
+pub fn DevicePtr.from_raw(addr: u64, bytes: u64) -> DevicePtr needs { std.Unsafe } fails { Error }
+pub fn DevicePtr.byte_len(p: DevicePtr) -> u64
 pub fn DevicePtr.raw(p: DevicePtr) -> u64
 pub fn DevicePtr.offset(p: DevicePtr, bytes: u64) -> DevicePtr fails { Error }
 
 /// Marker trait: primitives and @derive(Copy) @repr(C) user structs. Pure (no methods with needs).
 pub trait DeviceCopy {}
 
-@repr(transparent)
-linear struct DeviceBuffer<T: DeviceCopy> { priv ptr: DevicePtr, priv len: u64 }
+linear struct DeviceBuffer<T> { priv ptr: u64, priv bytes: u64 }
 
 pub fn DeviceBuffer<T>.zeroed(d: Driver, n: u64) -> DeviceBuffer<T> fails { Error }
 pub fn DeviceBuffer<T>.uninitialized(d: Driver, n: u64) -> DeviceBuffer<T> fails { Error }
@@ -343,7 +355,7 @@ pub fn malloc_pitched(d: Driver, width_bytes: u64, height: u64, elem_bytes: u64)
 pub fn memcpy_htod(d: Driver, dst: DevicePtr, src: [u8]) -> () fails { Error }
 pub fn memcpy_dtoh(d: Driver, src: DevicePtr, mut dst: [u8]) -> () fails { Error }
 pub fn memcpy_dtod(d: Driver, dst: DevicePtr, src: DevicePtr, len: u64) -> () fails { Error }
-pub fn memcpy_2d_htod(d: Driver, dst: DevicePtr, dst_pitch: u64, src: [u8], src_pitch: u64, width: u64, height: u64) -> () fails { Error }
+pub fn memcpy_2d(d: Driver, c: Memcpy2D) needs { std.Unsafe, CuCall } fails { Error }
 pub fn mem_get_info(d: Driver) -> MemInfo fails { Error }                    // (free, total)
 @derive(Copy, Eq)
 pub struct MemInfo { pub free: u64, pub total: u64 }
@@ -377,7 +389,7 @@ pub fn Linker.close(d: Driver, move l: Linker) -> () fails { Error }            
 ### `cuda.graph`, `cuda.array`, `cuda.texture`, `cuda.surface`, `cuda.vmm`, `cuda.external` (M2)
 
 ```blood
-linear Graph    // create, add_kernel_node(Graph, KernelInvocation, KernelParams) -> GraphNode, num_nodes,
+linear Graph    // create, add_kernel_node(mut Graph, KernelInvocation, KernelParams) -> GraphNode, num_nodes,
                 // nodes, debug_dot(path: CStr), instantiate -> GraphExec, close      (cuGraphCreate..cuGraphDestroy)
 linear GraphExec // launch(stream: Option<StreamRef>), close                     (cuGraphLaunch, cuGraphExecDestroy)
 GraphNode       // node_type -> GraphNodeType, kernel_node_params -> KernelNodeParams

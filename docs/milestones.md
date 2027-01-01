@@ -664,10 +664,19 @@ The live HTML, CSS, JavaScript, logo, cover and caption files matched the local 
 byte. The video endpoint served a partial request with HTTP 206. Chrome played the live video,
 loaded all 16 captions and sought to all six transcript passages.
 
-**Post-v0.1.0 engineering backlog (not yet scheduled):**
+### Post-v0.1.0 safety and reproducibility
 
-- CI workflow: T0-only on push/PR (`blood check`, `blood lint`, `cuda.ptx` tests; live GPU tests
-  skip without a driver) — Blood v0.0.28 install step needed.
+- [x] Track buffer, stream, module and graph borrows. Reject out-of-range copies and
+  require explicit unsafe access for raw callback storage and 2D copy descriptors.
+- [x] Validate direct and graph kernel argument counts and widths, with optional declared
+  kinds. Correct versioned graph exports and add `cuFuncGetParamInfo`.
+- [x] Check in the generator, its reviewed inputs, reference inventory and compiler
+  regression tests. See [testing](testing.md) and [ABI](abi.md).
+- [x] Add Windows CI for type checking, lint, binding verification, compile-fail cases
+  and 17 portable tests. Local hardware results are recorded in [environment](environment.md).
+
+**Post-v0.1.0 engineering backlog (not yet scheduled)**
+
 - `BLOOD_CUDA_LIBS` env-var DLL root is already implemented in the test/example loaders and
   documented in `docs/testing.md` (`<root>\<lib>-12.9\…`, default `%USERPROFILE%\cuda-libs`).
 - M7 `cuda.cudnn` 7a (`sys`, `error`, `context`, `data_type`, `tensor`) — loader/descriptor tests

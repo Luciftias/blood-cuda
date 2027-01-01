@@ -29,7 +29,7 @@
 
   <!-- Header -->
   <text x="26" y="34" fill="#F8FAFC" font-family="ui-sans-serif, -apple-system, Segoe UI, Helvetica, Arial, sans-serif" font-size="13.5" font-weight="700" letter-spacing="0.35">FIG. 1 — WORKSPACE TELEMETRY, SYMBOL COVERAGE &amp; IEEE-754 VERIFICATION (GTX 1060 sm_61)</text>
-  <text x="1054" y="34" text-anchor="end" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="11.5">9,790 LOC · 208 EXPORTS · 61/61 TESTS</text>
+  <text x="1054" y="34" text-anchor="end" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="11.5">9,790 LOC · 208 EXPORTS · 61 TEST CASES</text>
 
   <!-- ==================== PANEL A: LEFT (LOC + TESTS PER PACKAGE) ==================== -->
   <rect x="24" y="68" width="520" height="428" rx="10" fill="#0B0F19" stroke="#1E293B" stroke-width="1"/>
@@ -106,7 +106,7 @@
   <!-- ==================== PANEL B: TOP RIGHT (RUNTIME EXPORT RESOLUTION) ==================== -->
   <rect x="560" y="68" width="496" height="204" rx="10" fill="#0B0F19" stroke="#1E293B" stroke-width="1"/>
   <text x="578" y="96" fill="#E2E8F0" font-family="ui-sans-serif, -apple-system, Segoe UI, sans-serif" font-size="13.5" font-weight="700">B. Runtime-Resolved DLL Exports (208 Total, 0 Static Links)</text>
-  <text x="578" y="114" fill="#64748B" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="11">cuda.sys exceeds upstream rust-cuda cust (131 vs 114 cu* symbols = 114.9%)</text>
+  <text x="578" y="114" fill="#64748B" font-family="ui-monospace, SFMono-Regular, Consolas, monospace" font-size="11">v0.1.0 symbol counts only · cuda.sys 131 · cust 114</text>
 
   <!-- Reference line for cust 114 symbols: bar starts at x=696, scale 1.8px/symbol -> 114*1.8 = 205.2 -> x=901.2 -->
   <line x1="901.2" y1="126" x2="901.2" y2="256" stroke="#F59E0B" stroke-width="1.2" stroke-dasharray="4,3"/>

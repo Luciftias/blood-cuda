@@ -69,6 +69,7 @@ pub fn decode_resource_desc(w: [u64]) -> ResourceDesc {
 
 /// Owned `CUtexObject` (`cuTexObjectCreate` / `cuTexObjectDestroy`). Linear.
 pub linear struct TextureObject {
+    priv storage: cuda.memory.DevicePtr
     priv raw: u64
 }
 
@@ -78,18 +79,19 @@ pub fn TextureObject.raw(t: TextureObject) -> u64 { t.raw }
 /// `cuTexObjectCreate` over a linear device buffer (no resource-view descriptor: `NULL`).
 pub fn TextureObject.create_linear(d: cuda.sys.Driver, ptr: cuda.memory.DevicePtr, size_bytes: u64,
     format: u32, num_channels: u32) -> TextureObject needs { cuda.sys.CuCall } fails { cuda.error.Error } {
+    if size_bytes == 0u64 || size_bytes > ptr.byte_len() { fail .InvalidArgument }
     let res: Vec<u64> = linear_resource_desc(ptr, format, num_channels, size_bytes)
     let td: Vec<u64> = default_texture_desc()
     let raw: u64 = 0u64
     cuda.error.check(cuda.sys.cuTexObjectCreate(d, mut raw, res.view_of(), td.view_of(), 0u64))?
     if raw == 0u64 { fail .NullHandle { what: "CUtexObject" } }
-    TextureObject { raw }
+    TextureObject { raw, storage: ptr }
 }
 
 /// `cuTexObjectDestroy`. Consumes the texture object.
 pub fn TextureObject.destroy(d: cuda.sys.Driver, move t: TextureObject)
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
-    let TextureObject { raw } = move t
+    let TextureObject { raw, .. } = move t
     cuda.error.check(cuda.sys.cuTexObjectDestroy(d, raw))?
 }
 

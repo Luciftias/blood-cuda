@@ -25,9 +25,8 @@ must be released exactly once, and releasing them after the driver is gone or tw
    `close` for driver objects, `free` for memory, `release` for `PrimaryCtx`.
 3. Non-owning views are `@derive(Copy)` tokens with no destructor: `Device`, `Function`,
    `StreamRef`, `ContextRef`, `DevicePtr`, `UnifiedPtr`.
-4. `Function` (and `DevicePtr` from `Module.global`) borrows its `Module` **by convention**; Blood
-   has no lifetimes. The module docs say the module must outlive them, and the driver reports
-   `CUDA_ERROR_INVALID_HANDLE` if it is used after unload.
+4. Updated after M10. `Function` now carries a Blood `view` of its module, including
+   when copied. `Module.global` returns a raw address whose lifetime the caller must preserve.
 5. Callers use `defer buf.free(d, move buf)` for early exits (Blood needs the explicit `move`);
    the compiler enforces single consumption. `defer f(move x)?` propagates a failing close, a plain
    `defer` ignores the result — examples show which one they use.

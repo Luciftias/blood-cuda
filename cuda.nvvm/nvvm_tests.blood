@@ -46,7 +46,8 @@ entry:
 /// `NvvmLib.open()` (System32 / app-dir search), falling back to `$BLOOD_CUDA_LIBS\nvvm-12.9\`
 /// or `%USERPROFILE%\cuda-libs\nvvm-12.9\`.
 priv fn open_nvvm() -> NvvmLib needs { WinKernel, std.sys.Env, std.mem.Arena } fails { NvvmError } {
-    NvvmLib.open() catch { _ => {
+    NvvmLib.open() catch { e => {
+        if e != NvvmError.LibUnavailable { fail e }
         let root = if std.sys.Env.var("BLOOD_CUDA_LIBS") is .Some(dir) {
             dir
         } else if std.sys.Env.var("USERPROFILE") is .Some(home) {
@@ -63,7 +64,11 @@ priv fn open_nvvm() -> NvvmLib needs { WinKernel, std.sys.Env, std.mem.Arena } f
 
 test "M8: nvvm64_40_0.dll loads; nvvmVersion is 2.0 and nvvmIRVersion is 2.0 / dbg 3.2" {
     provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.nvvm.WinKernel, cuda.nvvm.NvvmCall } {
-        let l = open_nvvm() catch { e => { let _ = dbg("SKIP nvvm: ${e}"); return } }
+        let l = open_nvvm() catch { e => {
+            assert e == NvvmError.LibUnavailable
+            let _ = dbg("SKIP nvvm: ${e}")
+            return
+        } }
         defer NvvmLib.close(move l)
 
         let v = NvvmLib.version(l)?
@@ -76,7 +81,11 @@ test "M8: nvvm64_40_0.dll loads; nvvmVersion is 2.0 and nvvmIRVersion is 2.0 / d
 
 test "M8: NVVM IR dscale compiles to PTX for compute_61 and cuda launches it on the GTX 1060" {
     provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.nvvm.WinKernel, cuda.nvvm.NvvmCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let l = open_nvvm() catch { e => { let _ = dbg("SKIP nvvm: ${e}"); return } }
+        let l = open_nvvm() catch { e => {
+            assert e == NvvmError.LibUnavailable
+            let _ = dbg("SKIP nvvm: ${e}")
+            return
+        } }
         defer NvvmLib.close(move l)
 
         let opts: Vec<std.ffi.CStr> = [c"-opt=3", c"-arch=compute_61"]
@@ -84,7 +93,11 @@ test "M8: NVVM IR dscale compiles to PTX for compute_61 and cuda launches it on 
         assert ptx.contains(".entry dscale")
         assert ptx.contains(".target sm_61")
 
-        let d = cuda.sys.Driver.open() catch { e => { let _ = dbg("SKIP cuda: ${e}"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -126,7 +139,11 @@ test "M8: NVVM IR dscale compiles to PTX for compute_61 and cuda launches it on 
 
 test "M8: bad option answers NVVM_ERROR_INVALID_OPTION (7) and the program log says so" {
     provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.nvvm.WinKernel, cuda.nvvm.NvvmCall } {
-        let l = open_nvvm() catch { e => { let _ = dbg("SKIP nvvm: ${e}"); return } }
+        let l = open_nvvm() catch { e => {
+            assert e == NvvmError.LibUnavailable
+            let _ = dbg("SKIP nvvm: ${e}")
+            return
+        } }
         defer NvvmLib.close(move l)
 
         let p = NvvmLib.program(l)?
@@ -152,7 +169,11 @@ test "M8: bad option answers NVVM_ERROR_INVALID_OPTION (7) and the program log s
 
 test "M8: IR without !nvvmir.version fails with CompileFailed and the version log" {
     provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.nvvm.WinKernel, cuda.nvvm.NvvmCall } {
-        let l = open_nvvm() catch { e => { let _ = dbg("SKIP nvvm: ${e}"); return } }
+        let l = open_nvvm() catch { e => {
+            assert e == NvvmError.LibUnavailable
+            let _ = dbg("SKIP nvvm: ${e}")
+            return
+        } }
         defer NvvmLib.close(move l)
 
         let p = NvvmLib.program(l)?

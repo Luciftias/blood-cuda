@@ -104,13 +104,10 @@ pub fn Module.from_ptx_with(d: cuda.sys.Driver, ptx: str, options: [ModuleJitOpt
     Module { raw }
 }
 
-/// `cuModuleGetFunction` — a kernel entry point (copyable handle, valid while the module is loaded).
+/// `cuModuleGetFunction` — a kernel entry point (each copy borrows this module).
 pub fn Module.function(d: cuda.sys.Driver, m: Module, name: std.ffi.CStr) -> cuda.function.Function
     needs { cuda.sys.CuCall } fails { cuda.error.Error } {
-    let func: u64 = 0u64
-    cuda.error.check(cuda.sys.cuModuleGetFunction(d, mut func, m.raw, name))?
-    if func == 0u64 { fail .NullHandle { what: "CUfunction" } }
-    cuda.function.Function.from_raw(func)
+    cuda.function.Function.lookup(d, m, name)?
 }
 
 /// A module-level device global (`cuModuleGetGlobal_v2`): device address and byte size.

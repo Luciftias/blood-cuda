@@ -1,0 +1,222 @@
+/// `CUmemLocation` (cuda.h, CUmemLocation_st): 8 bytes, passed by value to `cuMemAdvise_v2` /
+/// `cuMemPrefetchAsync_v2`.
+@derive(Copy, Eq)
+@repr(C)
+pub struct CUmemLocation {
+    pub kind: u32
+    pub id: i32
+}
+
+/// `CUDA_MEMCPY2D` (cuda.h, CUDA_MEMCPY2D_st): 128 bytes on x86-64 (offsets 0..120).
+@repr(C)
+pub struct CUDA_MEMCPY2D {
+    pub src_x_in_bytes: u64
+    pub src_y: u64
+    pub src_memory_type: u32
+    pub src_host: u64
+    pub src_device: u64
+    pub src_array: u64
+    pub src_pitch: u64
+    pub dst_x_in_bytes: u64
+    pub dst_y: u64
+    pub dst_memory_type: u32
+    pub dst_host: u64
+    pub dst_device: u64
+    pub dst_array: u64
+    pub dst_pitch: u64
+    pub width_in_bytes: u64
+    pub height: u64
+}
+
+/// `CUDA_KERNEL_NODE_PARAMS` (cuda.h, CUDA_KERNEL_NODE_PARAMS_v2_st): 72 bytes on x86-64.
+@repr(C)
+pub struct CUDA_KERNEL_NODE_PARAMS {
+    pub func: u64
+    pub grid_x: u32
+    pub grid_y: u32
+    pub grid_z: u32
+    pub block_x: u32
+    pub block_y: u32
+    pub block_z: u32
+    pub shared_mem: u32
+    pub kernel_params: u64
+    pub extra: u64
+    pub kern: u64
+    pub ctx: u64
+}
+
+/// `CUDA_ARRAY3D_DESCRIPTOR` (cuda.h, CUDA_ARRAY3D_DESCRIPTOR_v2): 40 bytes on x86-64.
+@derive(Copy)
+@repr(C)
+pub struct CUDA_ARRAY3D_DESCRIPTOR {
+    pub width: u64
+    pub height: u64
+    pub depth: u64
+    pub format: u32
+    pub num_channels: u32
+    pub flags: u32
+}
+
+/// `CUmemAllocationProp` (cuda.h, CUmemAllocationProp_v1): 32 bytes on x86-64. `alloc_flags`
+/// holds the 8-byte `allocFlags` sub-struct (compressionType, gpuDirectRDMACapable, usage,
+/// reserved[4]) flattened to two u32 words; zero for a plain allocation.
+@derive(Copy)
+@repr(C)
+pub struct CUmemAllocationProp {
+    pub kind: u32
+    pub requested_handle_types: u32
+    pub location_kind: u32
+    pub location_id: i32
+    pub win32_handle_metadata: u64
+    pub alloc_flags: u32
+    pub reserved0: u32
+}
+
+// ---- constants (cuda.h 13.0.96) ----
+pub const CU_CTX_SCHED_AUTO: u32 = 0u32
+pub const CU_CTX_SCHED_SPIN: u32 = 1u32
+pub const CU_CTX_SCHED_YIELD: u32 = 2u32
+pub const CU_CTX_SCHED_BLOCKING_SYNC: u32 = 4u32
+pub const CU_CTX_MAP_HOST: u32 = 8u32
+pub const CU_CTX_LMEM_RESIZE_TO_MAX: u32 = 16u32
+pub const CU_STREAM_DEFAULT: u32 = 0u32
+pub const CU_STREAM_NON_BLOCKING: u32 = 1u32
+pub const CU_EVENT_DEFAULT: u32 = 0u32
+pub const CU_EVENT_BLOCKING_SYNC: u32 = 1u32
+pub const CU_EVENT_DISABLE_TIMING: u32 = 2u32
+pub const CU_EVENT_INTERPROCESS: u32 = 4u32
+pub const CU_FUNC_CACHE_PREFER_NONE: u32 = 0u32
+pub const CU_FUNC_CACHE_PREFER_SHARED: u32 = 1u32
+pub const CU_FUNC_CACHE_PREFER_L1: u32 = 2u32
+pub const CU_FUNC_CACHE_PREFER_EQUAL: u32 = 3u32
+pub const CU_SHARED_MEM_CONFIG_DEFAULT_BANK_SIZE: u32 = 0u32
+pub const CU_SHARED_MEM_CONFIG_FOUR_BYTE_BANK_SIZE: u32 = 1u32
+pub const CU_SHARED_MEM_CONFIG_EIGHT_BYTE_BANK_SIZE: u32 = 2u32
+pub const CU_LIMIT_STACK_SIZE: i32 = 0i32
+pub const CU_LIMIT_PRINTF_FIFO_SIZE: i32 = 1i32
+pub const CU_LIMIT_MALLOC_HEAP_SIZE: i32 = 2i32
+pub const CU_LIMIT_DEV_RUNTIME_SYNC_DEPTH: i32 = 3i32
+pub const CU_LIMIT_DEV_RUNTIME_PENDING_LAUNCH_COUNT: i32 = 4i32
+pub const CU_LIMIT_MAX_L2_FETCH_GRANULARITY: i32 = 5i32
+pub const CU_LIMIT_PERSISTING_L2_CACHE_SIZE: i32 = 6i32
+pub const CU_MEM_ADVISE_SET_READ_MOSTLY: i32 = 1i32
+pub const CU_MEM_ADVISE_UNSET_READ_MOSTLY: i32 = 2i32
+pub const CU_MEM_ADVISE_SET_PREFERRED_LOCATION: i32 = 3i32
+pub const CU_MEM_ADVISE_UNSET_PREFERRED_LOCATION: i32 = 4i32
+pub const CU_MEM_ADVISE_SET_ACCESSED_BY: i32 = 5i32
+pub const CU_MEM_ADVISE_UNSET_ACCESSED_BY: i32 = 6i32
+pub const CU_MEM_LOCATION_TYPE_DEVICE: u32 = 1u32
+pub const CU_MEM_LOCATION_TYPE_HOST: u32 = 2u32
+pub const CU_MEM_LOCATION_TYPE_HOST_NUMA: u32 = 3u32
+pub const CU_MEM_LOCATION_TYPE_HOST_NUMA_CURRENT: u32 = 4u32
+pub const CU_MEMORYTYPE_HOST: u32 = 1u32
+pub const CU_MEMORYTYPE_DEVICE: u32 = 2u32
+pub const CU_MEMORYTYPE_ARRAY: u32 = 3u32
+pub const CU_MEMORYTYPE_UNIFIED: u32 = 4u32
+pub const CU_MEM_ATTACH_GLOBAL: u32 = 1u32
+pub const CU_MEM_ATTACH_HOST: u32 = 2u32
+pub const CU_MEM_ATTACH_SINGLE: u32 = 4u32
+pub const CU_JIT_INPUT_CUBIN: i32 = 0i32
+pub const CU_JIT_INPUT_PTX: i32 = 1i32
+pub const CU_JIT_INPUT_FATBINARY: i32 = 2i32
+pub const CU_JIT_INPUT_OBJECT: i32 = 3i32
+pub const CU_JIT_INPUT_LIBRARY: i32 = 4i32
+pub const CU_JIT_MAX_REGISTERS: i32 = 0i32
+pub const CU_JIT_THREADS_PER_BLOCK: i32 = 1i32
+pub const CU_JIT_WALL_TIME: i32 = 2i32
+pub const CU_JIT_INFO_LOG_BUFFER: i32 = 3i32
+pub const CU_JIT_INFO_LOG_BUFFER_SIZE_BYTES: i32 = 4i32
+pub const CU_JIT_ERROR_LOG_BUFFER: i32 = 5i32
+pub const CU_JIT_ERROR_LOG_BUFFER_SIZE_BYTES: i32 = 6i32
+pub const CU_JIT_OPT_LEVEL: i32 = 7i32
+pub const CU_JIT_TARGET: i32 = 9i32
+pub const CU_JIT_FALLBACK_STRATEGY: i32 = 10i32
+pub const CU_JIT_GENERATE_DEBUG_INFO: i32 = 11i32
+pub const CU_JIT_LOG_VERBOSE: i32 = 12i32
+pub const CU_JIT_GENERATE_LINE_INFO: i32 = 13i32
+pub const CU_JIT_CACHE_MODE: i32 = 14i32
+pub const CUDA_SUCCESS: i32 = 0i32
+pub const CUDA_ERROR_INVALID_CONTEXT: i32 = 201i32
+pub const CUDA_ERROR_NO_BINARY_FOR_GPU: i32 = 209i32
+pub const CUDA_ERROR_NOT_FOUND: i32 = 500i32
+pub const CUDA_ERROR_NOT_READY: i32 = 600i32
+pub const CU_AD_FORMAT_UNSIGNED_INT8: u32 = 1u32
+pub const CU_AD_FORMAT_UNSIGNED_INT16: u32 = 2u32
+pub const CU_AD_FORMAT_UNSIGNED_INT32: u32 = 3u32
+pub const CU_AD_FORMAT_SIGNED_INT8: u32 = 8u32
+pub const CU_AD_FORMAT_SIGNED_INT16: u32 = 9u32
+pub const CU_AD_FORMAT_SIGNED_INT32: u32 = 10u32
+pub const CU_AD_FORMAT_HALF: u32 = 16u32
+pub const CU_AD_FORMAT_FLOAT: u32 = 32u32
+pub const CU_RESOURCE_TYPE_ARRAY: u32 = 0u32
+pub const CU_RESOURCE_TYPE_MIPMAPPED_ARRAY: u32 = 1u32
+pub const CU_RESOURCE_TYPE_LINEAR: u32 = 2u32
+pub const CU_RESOURCE_TYPE_PITCH2D: u32 = 3u32
+pub const CU_TR_ADDRESS_MODE_WRAP: u32 = 0u32
+pub const CU_TR_ADDRESS_MODE_CLAMP: u32 = 1u32
+pub const CU_TR_ADDRESS_MODE_MIRROR: u32 = 2u32
+pub const CU_TR_ADDRESS_MODE_BORDER: u32 = 3u32
+pub const CU_TR_FILTER_MODE_POINT: u32 = 0u32
+pub const CU_TR_FILTER_MODE_LINEAR: u32 = 1u32
+pub const CU_GRAPH_NODE_TYPE_KERNEL: i32 = 0i32
+pub const CU_GRAPH_NODE_TYPE_MEMCPY: i32 = 1i32
+pub const CU_GRAPH_NODE_TYPE_MEMSET: i32 = 2i32
+pub const CU_GRAPH_NODE_TYPE_HOST: i32 = 3i32
+pub const CU_GRAPH_NODE_TYPE_GRAPH: i32 = 4i32
+pub const CU_GRAPH_NODE_TYPE_EMPTY: i32 = 5i32
+pub const CU_GRAPH_NODE_TYPE_WAIT_EVENT: i32 = 6i32
+pub const CU_GRAPH_NODE_TYPE_EVENT_RECORD: i32 = 7i32
+pub const CU_MEM_ALLOCATION_TYPE_PINNED: u32 = 1u32
+pub const CU_MEM_ALLOCATION_TYPE_MANAGED: u32 = 2u32
+pub const CU_MEM_HANDLE_TYPE_NONE: u32 = 0u32
+pub const CU_MEM_HANDLE_TYPE_POSIX_FILE_DESCRIPTOR: u32 = 1u32
+pub const CU_MEM_HANDLE_TYPE_WIN32: u32 = 2u32
+pub const CU_MEM_HANDLE_TYPE_WIN32_KMT: u32 = 4u32
+pub const CU_MEM_HANDLE_TYPE_FABRIC: u32 = 8u32
+pub const CU_MEM_ACCESS_FLAGS_PROT_NONE: u32 = 0u32
+pub const CU_MEM_ACCESS_FLAGS_PROT_READ: u32 = 1u32
+pub const CU_MEM_ACCESS_FLAGS_PROT_READWRITE: u32 = 3u32
+pub const CU_MEM_ALLOC_GRANULARITY_MINIMUM: i32 = 0i32
+pub const CU_MEM_ALLOC_GRANULARITY_RECOMMENDED: i32 = 1i32
+pub const CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD: u32 = 1u32
+pub const CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32: u32 = 2u32
+pub const CU_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_KMT: u32 = 3u32
+pub const CU_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_HEAP: u32 = 4u32
+pub const CU_EXTERNAL_MEMORY_HANDLE_TYPE_D3D12_RESOURCE: u32 = 5u32
+pub const CU_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_RESOURCE: u32 = 6u32
+pub const CU_EXTERNAL_MEMORY_HANDLE_TYPE_D3D11_RESOURCE_KMT: u32 = 7u32
+pub const CU_EXTERNAL_MEMORY_HANDLE_TYPE_NVSCIBUF: u32 = 8u32
+pub const CU_EXTERNAL_MEMORY_HANDLE_TYPE_DMABUF_FD: u32 = 9u32
+pub const CUDA_EXTERNAL_MEMORY_DEDICATED: u32 = 1u32
+pub const CU_SYNC_POLICY_AUTO: u32 = 1u32
+pub const CU_SYNC_POLICY_SPIN: u32 = 2u32
+pub const CU_SYNC_POLICY_YIELD: u32 = 3u32
+pub const CU_SYNC_POLICY_BLOCKING_SYNC: u32 = 4u32
+pub const CU_STREAM_ATTRIBUTE_ACCESS_POLICY_WINDOW: u32 = 1u32
+pub const CU_STREAM_ATTRIBUTE_SYNCHRONIZATION_POLICY: u32 = 3u32
+pub const CU_STREAM_ATTRIBUTE_PRIORITY: u32 = 8u32
+pub const CU_STREAM_WAIT_VALUE_GEQ: u32 = 0u32
+pub const CU_STREAM_WAIT_VALUE_EQ: u32 = 1u32
+pub const CU_STREAM_WAIT_VALUE_AND: u32 = 2u32
+pub const CU_STREAM_WAIT_VALUE_NOR: u32 = 3u32
+pub const CU_STREAM_WAIT_VALUE_FLUSH: u32 = 1073741824u32
+pub const CU_STREAM_WRITE_VALUE_DEFAULT: u32 = 0u32
+pub const CU_STREAM_WRITE_VALUE_NO_MEMORY_BARRIER: u32 = 1u32
+pub const CU_STREAM_MEM_OP_WAIT_VALUE_32: u32 = 1u32
+pub const CU_STREAM_MEM_OP_WRITE_VALUE_32: u32 = 2u32
+pub const CU_STREAM_MEM_OP_FLUSH_REMOTE_WRITES: u32 = 3u32
+pub const CU_STREAM_MEM_OP_WAIT_VALUE_64: u32 = 4u32
+pub const CU_STREAM_MEM_OP_WRITE_VALUE_64: u32 = 5u32
+pub const CU_STREAM_MEM_OP_BARRIER: u32 = 6u32
+pub const CU_STREAM_MEMORY_BARRIER_TYPE_SYS: u32 = 0u32
+pub const CU_STREAM_MEMORY_BARRIER_TYPE_GPU: u32 = 1u32
+pub const CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD: u32 = 1u32
+pub const CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32: u32 = 2u32
+pub const CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_KMT: u32 = 3u32
+pub const CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D12_FENCE: u32 = 4u32
+pub const CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D11_FENCE: u32 = 5u32
+pub const CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_NVSCISYNC: u32 = 6u32
+pub const CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D11_KEYED_MUTEX: u32 = 7u32
+pub const CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_D3D11_KEYED_MUTEX_KMT: u32 = 8u32
+pub const CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TIMELINE_SEMAPHORE_FD: u32 = 9u32
+pub const CU_EXTERNAL_SEMAPHORE_HANDLE_TYPE_TIMELINE_SEMAPHORE_WIN32: u32 = 10u32

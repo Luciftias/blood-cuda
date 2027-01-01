@@ -7,7 +7,8 @@ namespace cuda.blas;
 /// `BlasLib.open()` (System32 / app-dir search), falling back to `$BLOOD_CUDA_LIBS\cublas-12.9\`
 /// or `%USERPROFILE%\cuda-libs\cublas-12.9\`.
 priv fn open_blas() -> BlasLib needs { WinKernel, std.sys.Env, std.mem.Arena } fails { BlasError } {
-    BlasLib.open() catch { _ => {
+    BlasLib.open() catch { e => {
+        if e != BlasError.LibUnavailable { fail e }
         let root = if std.sys.Env.var("BLOOD_CUDA_LIBS") is .Some(dir) {
             dir
         } else if std.sys.Env.var("USERPROFILE") is .Some(home) {
@@ -32,10 +33,14 @@ priv fn abs_f64(x: f64) -> f64 {
 
 test "M5: cublas64_12 loads, the handle is created, version and status strings" {
     provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.blas.WinKernel, cuda.blas.BlasCall } {
-        let l = open_blas() catch { e => { let _ = dbg("SKIP cublas: ${e}"); return } }
+        let l = open_blas() catch { e => {
+            assert e == BlasError.LibUnavailable
+            let _ = dbg("SKIP cublas: ${e}")
+            return
+        } }
         defer BlasLib.close(move l)
 
-        let c = BlasContext.create(l) catch { e => { let _ = dbg("SKIP cublas handle: ${e}"); return } }
+        let c = BlasContext.create(l)?
         defer BlasContext.destroy(l, move c)?
 
         // cublasGetVersion_v2 answers 120902 for the 12.9.2.10 wheel (12 * 10000 + 9 * 100 + 2)
@@ -48,10 +53,18 @@ test "M5: cublas64_12 loads, the handle is created, version and status strings" 
 
 test "M5: gemm 64x64 f32 matches a CPU reference (alpha=1, beta=0 then alpha=0.5, beta=2)" {
     provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.blas.WinKernel, cuda.blas.BlasCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let l = open_blas() catch { e => { let _ = dbg("SKIP cublas: ${e}"); return } }
+        let l = open_blas() catch { e => {
+            assert e == BlasError.LibUnavailable
+            let _ = dbg("SKIP cublas: ${e}")
+            return
+        } }
         defer BlasLib.close(move l)
 
-        let d = cuda.sys.Driver.open() catch { e => { let _ = dbg("SKIP cuda: ${e}"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -127,10 +140,18 @@ test "M5: gemm 64x64 f32 matches a CPU reference (alpha=1, beta=0 then alpha=0.5
 
 test "M5: gemm 16x16 f64 matches a CPU reference (transposed A path)" {
     provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.blas.WinKernel, cuda.blas.BlasCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let l = open_blas() catch { e => { let _ = dbg("SKIP cublas: ${e}"); return } }
+        let l = open_blas() catch { e => {
+            assert e == BlasError.LibUnavailable
+            let _ = dbg("SKIP cublas: ${e}")
+            return
+        } }
         defer BlasLib.close(move l)
 
-        let d = cuda.sys.Driver.open() catch { e => { let _ = dbg("SKIP cuda: ${e}"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -184,10 +205,18 @@ test "M5: gemm 16x16 f64 matches a CPU reference (transposed A path)" {
 
 test "M5: gemm_strided_batched f32 — 3 batches of 8x8" {
     provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.blas.WinKernel, cuda.blas.BlasCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let l = open_blas() catch { e => { let _ = dbg("SKIP cublas: ${e}"); return } }
+        let l = open_blas() catch { e => {
+            assert e == BlasError.LibUnavailable
+            let _ = dbg("SKIP cublas: ${e}")
+            return
+        } }
         defer BlasLib.close(move l)
 
-        let d = cuda.sys.Driver.open() catch { e => { let _ = dbg("SKIP cuda: ${e}"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -249,10 +278,18 @@ test "M5: gemm_strided_batched f32 — 3 batches of 8x8" {
 
 test "M5: level 1 f32 — dot, nrm2, axpy, iamax (1-based), scal" {
     provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.blas.WinKernel, cuda.blas.BlasCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let l = open_blas() catch { e => { let _ = dbg("SKIP cublas: ${e}"); return } }
+        let l = open_blas() catch { e => {
+            assert e == BlasError.LibUnavailable
+            let _ = dbg("SKIP cublas: ${e}")
+            return
+        } }
         defer BlasLib.close(move l)
 
-        let d = cuda.sys.Driver.open() catch { e => { let _ = dbg("SKIP cuda: ${e}"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -331,10 +368,18 @@ test "M5: level 1 f32 — dot, nrm2, axpy, iamax (1-based), scal" {
 
 test "M5: BlasContext.set_stream binds a driver Stream (cublasGetStream round-trips it)" {
     provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.blas.WinKernel, cuda.blas.BlasCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let l = open_blas() catch { e => { let _ = dbg("SKIP cublas: ${e}"); return } }
+        let l = open_blas() catch { e => {
+            assert e == BlasError.LibUnavailable
+            let _ = dbg("SKIP cublas: ${e}")
+            return
+        } }
         defer BlasLib.close(move l)
 
-        let d = cuda.sys.Driver.open() catch { e => { let _ = dbg("SKIP cuda: ${e}"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?

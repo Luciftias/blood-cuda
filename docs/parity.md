@@ -11,14 +11,14 @@ path on this hardware (reason given); **replaced** = different mechanism, same g
 **deferred** = milestone not started (no code); **not portable** = Rust-specific (device-side
 codegen / proc-macros).
 
-Test names are abbreviated: `cuda/M2: …` means a test in `cuda/m2_tests.blood` (the full 61-test
+Test names are abbreviated: `cuda/M2: …` means a test in `cuda/m2_tests.blood` (the full 64-test
 list is `grep -rn '^test "' */`). Examples: `ex:gemm` = `blood run gemm.main` in `examples/gemm/`.
 
 ## 1. rust-cuda crates (20 directories in the snapshot)
 
 | rust-cuda crate | Blood target | Status | Evidence |
 |---|---|---|---|
-| `cust` | `cuda/` | **ported** | 23 tests in `cuda/sys_tests`, `sum_tests`, `m2_tests` |
+| `cust` | `cuda/` | **ported** | 26 tests in `cuda/sys_tests`, `sum_tests`, `m2_tests`, `safety_tests` |
 | `cust_raw` | `cuda.sys`, `cuda.runtime.sys`, `cuda.blas.sys`, `cuda.nvvm.sys` | **ported** (runtime loading) | `cuda/M0: driver opens…`, `M4: runtime version…`, `M5: cublas64_12 loads…`, `M8: nvvm64_40_0.dll loads…` |
 | `cust_core` | `cuda.memory.DeviceCopy` (marker trait) | **replaced** | `M1: sum kernel end-to-end…` (`DeviceBuffer<T: DeviceCopy>`) |
 | `cust_derive` | — (`@derive(Copy)` + manual `DeviceCopy` impls) | **replaced** | `cuda/memory.blood` impls for the 11 primitives |
@@ -70,7 +70,7 @@ Additions with no rust-cuda counterpart: `cuda.nvrtc/` (NVRTC 12.9 — 4 tests),
 | external semaphores | `cuda.external.Semaphore` (`import_win32`, `import_win32_kmt`, `signal_async`, `wait_async`, `destroy`) | **ported, untested** — no valid handle source here (CreateSemaphoreW NT handle → 999, KMT → 1) | `M2: external semaphore import — a Win32 semaphore handle answers 999, a KMT handle 1` (failure paths only) |
 | — (new in CUDA 10+) VMM: `cuMemCreate`/`cuMemMap`/shareable handles | `cuda.vmm` (`MemoryAllocation`, `granularity`, `export_shareable_handle`, `import_shareable_handle`, `address_reserve`, `map`, `unmap`, `set_device_access`) | ported | `M2: VMM allocation exports a Win32 KMT handle, re-imports, maps and reads back` |
 | `cust::error::CudaError` / `CUresult` | `cuda.error.Error` + `cuda.error.check` / `Error.code` | ported | `T0: check() maps 0 to success and non-zero to Error.Cuda`; `M1: loading a garbage cubin…` |
-| `cust::sys` (raw `CUresult`, enums) | `cuda.sys` (131 symbols / 155 `@indirect` ops, constants, `@repr(C)` structs) | ported | every `cuda` test goes through it |
+| `cust::sys` (raw `CUresult`, enums) | `cuda.sys` (132 symbols / 156 `@indirect` ops, constants, `@repr(C)` structs) | ported | driver-backed `cuda` tests use this table |
 
 Not ported from `cust` (present in Rust, absent here): `CudaDevice::total_memory`-style queries
 beyond the attribute path are covered; **`cuGraphGetEdges`**, **`cuLaunchKernelEx` (launch
@@ -106,11 +106,13 @@ attributes)**, **`cuStreamBeginCapture`/`EndCapture`** (stream capture), **`cuMe
 | option enums (`O<0..3>`, `ARCH`, `FTZ`, …) | options as `std.ffi.CStr` (`c"-opt=3"`, `c"-arch=compute_61"`, …) — **replaced** by raw option strings | same tests |
 | `libdevice.10.bc` path handling | libdevice ships beside the DLL (`cuda-libs\nvvm-12.9\libdevice\`); no wrapper — add it as a module yourself | — (not wrapped) |
 
-## 6. `cust_raw` symbol coverage
+## 6. Resolved exports
+
+The [114 cust source names](reference/cust-driver-symbols.md) include names that macros redirect to versioned exports. One driver export may have several typed Blood operations. Comparing totals alone says nothing about which behaviors overlap or how thoroughly they were tested.
 
 | sys layer | Exports resolved | Notes |
 |---|---|---|
-| `cuda.sys` | 131 (`cu*`) | 155 `@indirect` ops; the rest of `nvcuda.dll`'s 717 exports are unwrapped |
+| `cuda.sys` | 132 (`cu*`) | 156 `@indirect` ops; the rest of `nvcuda.dll`'s 717 exports are unwrapped |
 | `cuda.runtime.sys` | 26 (`cuda*`) | of `cudart64_12.dll`'s 446 `cuda*` exports |
 | `cuda.blas.sys` | 21 (`cublas*`) | of `cublas64_12.dll`'s 747 exports; `cublasLt64_12.dll` not loaded |
 | `cuda.fft.sys` | 8 (`cufft*`) | of `cufft64_11.dll`'s 59 exports (no cuFFT in rust-cuda) |

@@ -210,11 +210,11 @@ Rules:
   closed one.
 - **Linear handles own exactly one driver resource.** `close`/`free`/`release` is the destructor;
   it takes `d` and `move x` and returns `() fails { Error }` (cust's `DropResult` equivalent).
-- **Copy handles are views.** `Device`, `Function`, `StreamRef`, `ContextRef`, `DevicePtr` are
-  `@derive(Copy)` tokens that own nothing. `Function` is only meaningful while its `Module` is
-  alive; the type system cannot tie them together (no lifetimes), so the module docs say so and
-  examples keep the `Module` in scope. The driver returns `CUDA_ERROR_INVALID_HANDLE` if it
-  notices.
+- **Borrowed handles.** `Function` stores a `view Module`. A non-default `StreamRef` borrows its
+  stream. A buffer's `DevicePtr` carries a view of its address field and the remaining byte count.
+  Copies retain the loan. `KernelParams` retains device pointers and graphs retain the kernel
+  and arena borrows. A graph executable borrows its graph. Raw addresses, context switches
+  and the completion of queued work still require caller discipline.
 - **Early exits use `defer`/`errdefer`.** `defer buf.free(d, move buf)` runs on every structured
   exit; the compiler checks the linear value is consumed on all paths. A fallible defer is
   `defer buf.free(d, move buf)?` to propagate, or the error is handled with `catch { … }`; examples
@@ -318,9 +318,8 @@ pub fn Function.launch(
 - FFI is the trust boundary: loading `nvcuda.dll` (or any CUDA library) runs trusted native code
   with the privileges of the process. Consumers opt in with `Dep { name: "cuda", allow_ffi: true }`
   and wire `provide { std.Unsafe, cuda.sys.CuCall, cuda.sys.WinKernel }` at their root.
-- `std.Unsafe` is used in `cuda.sys` (reading driver-returned `const char*` text; writing the
-  pinned `KernelParams` arena) and in `from_raw`-style constructors (`DevicePtr.from_raw(u64)`),
-  nowhere else. It is **not** needed for scalar out-parameters (`mut x: T` on the ops).
+- `std.Unsafe` covers raw host memory, untracked pointers, 2D descriptors, the argument
+  arena and host callbacks. Scalar out-parameters use `mut x: T` on the ops.
 - `cuInit` is process-global and may be called more than once; `init(d)` is idempotent.
   `Driver.open` may be called more than once; each `Driver` is an independent `LoadLibraryExA`
   reference and is closed with `close(move d)`.

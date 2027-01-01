@@ -5,11 +5,19 @@ written `test "name" { ... }`, and run with `blood test [path]` (or `blood test 
 one test). A test file is its own batch and is skipped by builds. See Blood's
 `docs/guide/testing.md` for `provide`, property tests and model checking.
 
+## Reading a test result
+
+The v0.1.0 total of 61 included 16 portable cases. The current suite has 17 portable
+cases (15 PTX lexer tests and two `T0:` tests) and 47 Windows driver or DLL cases.
+Some of the latter check error handling without launching a kernel. Blood counts a test
+that returns early as passed. Check the output for `SKIP` before reporting a live run.
+A missing export or a failure after opening a DLL fails the test.
+
 ## Test tiers
 
 | Tier | Needs | Runs where | What |
 |---|---|---|---|
-| **T0 — pure** | nothing | everywhere, CI | error/`CUresult` mapping, `std.mem.size_of`/`std.mem.offset_of` asserts, `KernelParams` arena layout, `cuda.ptx` lexer, enum↔int tables, version formatting |
+| **T0 — pure** | nothing | everywhere, CI | error mapping, pointer range checks, PTX lexer |
 | **T1 — live driver** | `nvcuda.dll` + NVIDIA GPU | dev machine (GTX 1060) | `cuInit`, device queries, context cycles, alloc/copy, module load, kernel launch, events, streams, graphs, textures |
 | **T2 — live library** | a CUDA **12.9** library DLL (`cudart64_12.dll`, `cublas64_12.dll`, `cufft64_11.dll`, `nvrtc64_120_0.dll`, `nvvm64_40_0.dll`, …) | dev machine — obtained (wheels extracted under `%USERPROFILE%\cuda-libs\`) | runtime API, BLAS, cuFFT, NVRTC, NVVM |
 | **T3 — hardware-specific** | hardware cuDNN 9 supports (CC 7.5+) / OptiX-capable GPU | not available here | cuDNN numerical tests, OptiX runtime. On the GTX 1060 only the documented error/loader paths run |
@@ -23,7 +31,11 @@ early after a diagnostic. Every live test starts with the same guard:
 
 ```blood
 test "device name is reported" {
-    let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+    let d = cuda.sys.Driver.open() catch { e => {
+        assert e == cuda.error.Error.DriverUnavailable
+        let _ = dbg("SKIP cuda: ${e}")
+        return
+    } }
     // ... real assertions; a failure here is a real failure
     defer Driver.close(move d)
 }
@@ -34,7 +46,7 @@ test "device name is reported" {
   wrapper call is a test failure, not a skip.
 - `dbg(...)` prints to stderr and is allowed in tests.
 - Tests that need a library DLL the machine may not have use the same pattern per DLL
-  (`Error.DriverUnavailable` from that package's loader).
+  (`LibUnavailable` from that package's loader).
 
 ## Locating DLLs
 
@@ -122,8 +134,11 @@ move-only, `FftSymbols` (64 B) is `Copy`.
 
 ## Running
 
-```sh
-blood test                       # whole workspace (61 tests: T0 + T1/T2 on this machine)
+```powershell
+$env:BLOOD_NO_VERDICT_CACHE = '1'
+blood test --show-output         # whole workspace, inspect SKIP diagnostics
+blood run gen_cuda_bindings.main -- --check
+./tools/check_safety.ps1         # compile-fail examples in a temporary workspace
 blood test -k 'sum' cuda         # one test by name
 blood test cuda.blas             # one package
 blood run add_kernel.main        # an example (see examples/README.md)
@@ -135,5 +150,7 @@ T0 tests must pass on a machine without an NVIDIA driver. T1/T2 tests print `SKI
 
 ## CI
 
-No GPU in CI: only T0 runs. T1/T2 are dev-machine runs, reported per milestone in
+Windows CI runs `blood check`, lint, binding reproduction, negative type checks,
+`blood test -k 'T0:' cuda` and `blood test cuda.ptx`. The compile-fail harness requires
+the expected diagnostic for each rejected program. T1/T2 are local runs recorded in
 [milestones.md](milestones.md). `docs/environment.md` is the record of the machine they ran on.

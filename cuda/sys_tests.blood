@@ -2,38 +2,42 @@
 /// the ctypes probe recorded in `docs/reference/probes/2026-12-31-ptx-jit-launch.md`.
 namespace cuda;
 
-test "M0: driver opens, cuInit, version 13000, GTX 1060 device queries" {
+test "M0: driver opens, cuInit, CUDA 13+ device queries" {
     provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
 
         cuda.init(d) catch { e => { dbg("FAIL init: $e"); assert false; return } }
 
         let v = cuda.driver_version(d) catch { e => { dbg("FAIL version: $e"); assert false; return } }
-        assert v.number() == 13000
-        assert v.major() == 13
-        assert v.minor() == 0
+        assert v.number() >= 13000
+        assert v.major() >= 13
+        assert v.minor() == v.number() % 1000 / 10
 
         let count = cuda.device.Device.count(d) catch { e => { dbg("FAIL count: $e"); assert false; return } }
-        assert count == 1
+        assert count > 0
 
         let dev = cuda.device.Device.get(d, 0u64) catch { e => { dbg("FAIL get: $e"); assert false; return } }
         assert dev.ordinal() == 0
 
         let name = cuda.device.Device.name(d, dev) catch { e => { dbg("FAIL name: $e"); assert false; return } }
-        assert name == "NVIDIA GeForce GTX 1060 6GB"
+        assert name.len() > 0u64
 
         let total = cuda.device.Device.total_memory(d, dev) catch { e => { dbg("FAIL total: $e"); assert false; return } }
-        assert total == 6442319872u64
+        assert total > 0u64
 
         let cc_major = cuda.device.Device.attribute(d, dev, cuda.device.CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MAJOR) catch { e => { dbg("FAIL cc_major: $e"); assert false; return } }
         let cc_minor = cuda.device.Device.attribute(d, dev, cuda.device.CU_DEVICE_ATTRIBUTE_COMPUTE_CAPABILITY_MINOR) catch { e => { dbg("FAIL cc_minor: $e"); assert false; return } }
         let sms = cuda.device.Device.attribute(d, dev, cuda.device.CU_DEVICE_ATTRIBUTE_MULTIPROCESSOR_COUNT) catch { e => { dbg("FAIL sms: $e"); assert false; return } }
         let clock = cuda.device.Device.attribute(d, dev, cuda.device.CU_DEVICE_ATTRIBUTE_CLOCK_RATE) catch { e => { dbg("FAIL clock: $e"); assert false; return } }
-        assert cc_major == 6
-        assert cc_minor == 1
-        assert sms == 10
-        assert clock == 1733500
+        assert cc_major > 0
+        assert cc_minor >= 0
+        assert sms > 0
+        assert clock > 0
 
         let id = cuda.device.Device.uuid(d, dev) catch { e => { dbg("FAIL uuid: $e"); assert false; return } }
         assert id.len() == 16

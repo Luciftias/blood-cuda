@@ -46,7 +46,11 @@ done:
 
 test "M2: Context.create_legacy (cuCtxCreate_v2) makes the new context current" {
     provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -67,7 +71,11 @@ test "M2: Context.create_legacy (cuCtxCreate_v2) makes the new context current" 
 
 test "M2: 2D CUDA array create, HtoA/AtoH round-trip and descriptor readback" {
     provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -154,7 +162,11 @@ test "M2: 2D CUDA array create, HtoA/AtoH round-trip and descriptor readback" {
 
 test "M2: texture object over a linear buffer and surface object over a 2D array round-trip their resource descs" {
     provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -190,7 +202,11 @@ test "M2: texture object over a linear buffer and surface object over a 2D array
 
 test "M2: CUDA graph with a kernel node instantiates, launches and computes sum" {
     provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -235,7 +251,7 @@ test "M2: CUDA graph with a kernel node instantiates, launches and computes sum"
             block: cuda.function.Block.x(256u32),
             shared_mem: 0u32,
         }
-        let node = cuda.graph.Graph.add_kernel_node(d, g, inv, params)?
+        let node = cuda.graph.Graph.add_kernel_node(d, mut g, inv, params)?
         assert cuda.graph.Graph.num_nodes(d, g)? == 1u64
         let nodes = cuda.graph.Graph.nodes(d, g)?
         assert nodes.len() == 1u64
@@ -263,7 +279,11 @@ test "M2: CUDA graph with a kernel node instantiates, launches and computes sum"
 
 test "M2: cuGraphDebugDotPrint wrote a dot file" {
     provide { std.Unsafe, std.sys.SystemFs, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let d = cuda.sys.Driver.open() catch { e => { let _ = dbg("SKIP cuda: ${e}"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -339,7 +359,11 @@ priv const SURF_PTX: str = """
 
 test "M2: a kernel fetches a texture object (tex.1d integer index, tex1Dfetch semantics)" {
     provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -383,7 +407,11 @@ test "M2: a kernel fetches a texture object (tex.1d integer index, tex1Dfetch se
 
 test "M2: a kernel writes and reads a surface object (sust/suld) and the array holds the value" {
     provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -447,7 +475,11 @@ test "M2: a kernel writes and reads a surface object (sust/suld) and the array h
 }
 test "M2: stream sync-policy attribute round-trips; write_value32 / wait_value32 order device memory" {
     provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -506,7 +538,11 @@ test "M2: stream sync-policy attribute round-trips; write_value32 / wait_value32
 
 test "M2: VMM allocation exports a Win32 KMT handle, re-imports, maps and reads back" {
     provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -550,7 +586,7 @@ test "M2: VMM allocation exports a Win32 KMT handle, re-imports, maps and reads 
 
         let src: Vec<u8> = Vec.with_capacity(16u64)
         for i in 0..16u64 { src.push((i * 7u64 + 3u64).to_u8()) }
-        let p = cuda.memory.DevicePtr.from_raw(ptr)
+        let p = cuda.memory.DevicePtr.from_raw(ptr, gran)?
         cuda.memory.memcpy_htod(d, p, src.view_of())?
 
         let got: Vec<u8> = Vec.filled(16u64, 0u8)
@@ -563,7 +599,11 @@ test "M2: VMM allocation exports a Win32 KMT handle, re-imports, maps and reads 
 
 test "M2: cuImportExternalMemory imports the exported KMT handle and maps a buffer" {
     provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -594,7 +634,7 @@ test "M2: cuImportExternalMemory imports the exported KMT handle and maps a buff
                 assert p != 0u64
                 let src: Vec<u8> = Vec.with_capacity(8u64)
                 for i in 0..8u64 { src.push((0xa0u64 + i).to_u8()) }
-                let dp = cuda.memory.DevicePtr.from_raw(p)
+                let dp = cuda.memory.DevicePtr.from_raw(p, gran)?
                 cuda.memory.memcpy_htod(d, dp, src.view_of())?
                 let got: Vec<u8> = Vec.filled(8u64, 0u8)
                 cuda.memory.memcpy_dtoh(d, dp, mut got.items.slice_mut(0u64, 8u64))?
@@ -617,7 +657,11 @@ priv extern service Kernel32Sem {
 
 test "M2: cuStreamAddCallback runs the Blood callback on the driver thread and reports CUDA_SUCCESS" {
     provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall, cuda.stream.StreamCb } {
-        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -663,7 +707,11 @@ test "M2: cuStreamAddCallback runs the Blood callback on the driver thread and r
 
 test "M2: cuStreamBatchMemOp_v2 writes, waits and barriers in one batch" {
     provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
-        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?
@@ -706,7 +754,11 @@ test "M2: cuStreamBatchMemOp_v2 writes, waits and barriers in one batch" {
 
 test "M2: external semaphore import — a Win32 semaphore handle answers 999, a KMT handle 1" {
     provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall, Kernel32Sem } {
-        let d = cuda.sys.Driver.open() catch { e => { dbg("SKIP cuda: $e"); return } }
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
         defer cuda.sys.Driver.close(move d)
         cuda.init(d)?
         let dev = cuda.device.Device.get(d, 0u64)?

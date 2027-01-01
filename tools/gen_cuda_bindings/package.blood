@@ -1,0 +1,5 @@
+Package {
+    name: "gen_cuda_bindings"
+    entry: "gen_cuda_bindings.main"
+    caps: [.Fs, .Env, .Stdio]
+}

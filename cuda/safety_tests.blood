@@ -1,0 +1,103 @@
+namespace cuda;
+
+priv fn rejected<T>(result: Result<T, cuda.error.Error>) -> bool {
+    match result {
+        .Err(e) => e == cuda.error.Error.InvalidArgument
+        .Ok(_) => false
+    }
+}
+
+test "T0: device pointer ranges reject null, overflow and offsets past the end" {
+    provide { std.Unsafe } {
+        assert rejected(try cuda.memory.DevicePtr.from_raw(0u64, 4u64))
+        assert rejected(try cuda.memory.DevicePtr.from_raw(std.u64.MAX, 1u64))
+        let p = cuda.memory.DevicePtr.from_raw(4096u64, 8u64)?
+        let tail = p.offset(7u64)?
+        assert tail.byte_len() == 1u64
+        assert tail.offset(1u64)?.byte_len() == 0u64
+        assert rejected(try tail.offset(2u64))
+    }
+}
+
+test "safety: byte, typed and asynchronous copies honor both remaining extents" {
+    provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall, cuda.stream.StreamCb } {
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let ctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        defer cuda.context.PrimaryCtx.release(d, move ctx)?
+        cuda.context.Context.set_current(d, cuda.context.PrimaryCtx.context(ctx))?
+        let buf = cuda.memory.DeviceBuffer.zeroed<f32>(d, 2u64)?
+        defer cuda.memory.DeviceBuffer.free(d, move buf)?
+        let p = buf.ptr()
+        let tail = p.offset(4u64)?
+        let bytes: Vec<u8> = Vec.filled(5u64, 0u8)
+        let floats: Vec<f32> = Vec.filled(2u64, 1.0f32)
+        let s = cuda.stream.Stream.create(d, cuda.stream.StreamFlags.default())?
+        defer cuda.stream.Stream.close(d, move s)?
+        assert rejected(try cuda.memory.memcpy_htod(d, tail, bytes.view_of()))
+        assert rejected(try cuda.memory.memcpy_dtoh(d, tail, mut bytes.items.slice_mut(0u64, 5u64)))
+        assert rejected(try cuda.memory.memcpy_dtod(d, p, tail, 5u64))
+        assert rejected(try cuda.memory.memcpy_dtod_async(d, tail, p, 5u64, s.ref()))
+        assert rejected(try cuda.memory.copy_htod_f32(d, tail, floats.view_of()))
+        assert rejected(try cuda.memory.copy_dtoh_f32_async(d, tail, mut floats.items.slice_mut(0u64, 2u64), s.ref()))
+        let host = cuda.memory.LockedBuffer.new(d, 8u64)?
+        defer cuda.memory.LockedBuffer.free(d, move host)?
+        assert rejected(try cuda.stream.Stream.add_callback(d, s, host.addr() + 1u64))
+        cuda.memory.copy_htod_f32(d, p, floats.view_of())?
+        cuda.memory.memcpy_dtod(d, tail, p, 4u64)?
+    }
+}
+
+test "safety: reject wrong kernel arity, widths and declared kinds before direct and graph launch" {
+    provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let d = cuda.sys.Driver.open() catch { e => {
+            assert e == cuda.error.Error.DriverUnavailable
+            let _ = dbg("SKIP cuda: ${e}")
+            return
+        } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let ctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        defer cuda.context.PrimaryCtx.release(d, move ctx)?
+        cuda.context.Context.set_current(d, cuda.context.PrimaryCtx.context(ctx))?
+        let m = cuda.module.Module.from_ptx(d, SUM_PTX)?
+        defer cuda.module.Module.unload(d, move m)?
+        let f = cuda.module.Module.function(d, m, c"sum")?
+        let grid = cuda.function.Grid.x(1u32)
+        let block = cuda.function.Block.x(1u32)
+        let p = cuda.function.KernelParams.new(d)?
+        defer cuda.function.KernelParams.close(d, move p)?
+        assert rejected(try cuda.function.Function.launch(d, f, grid, block, 0u32, .None, p))
+        let g = cuda.graph.Graph.create(d)?
+        defer cuda.graph.Graph.close(d, move g)?
+        let inv = cuda.graph.KernelInvocation { f, grid, block, shared_mem: 0u32 }
+        assert rejected(try cuda.graph.Graph.add_kernel_node(d, mut g, inv, p))
+        assert cuda.graph.Graph.num_nodes(d, g)? == 0u64
+
+        let args = cuda.function.KernelParams.new(d)?
+        defer cuda.function.KernelParams.close(d, move args)?
+        for _ in 0..3u64 { cuda.function.KernelParams.push_u64(mut args, 0u64)? }
+        cuda.function.KernelParams.push_f32(mut args, 0.0f32)?
+        let expected: [cuda.function.ParamKind] = [.U64, .U64, .U64, .U32]
+        assert rejected(try args.validate(expected))
+        cuda.function.Function.validate_launch(d, f, grid, block, args)?
+        cuda.function.KernelParams.push_u32(mut args, 0u32)?
+        assert rejected(try cuda.function.Function.validate_launch(d, f, grid, block, args))
+
+        let wrong = cuda.function.KernelParams.new(d)?
+        defer cuda.function.KernelParams.close(d, move wrong)?
+        for _ in 0..4u64 { cuda.function.KernelParams.push_u32(mut wrong, 0u32)? }
+        assert rejected(try cuda.function.Function.validate_launch(d, f, grid, block, wrong))
+        for _ in 4..cuda.function.KERNEL_PARAMS_MAX_ARGS { cuda.function.KernelParams.push_u32(mut wrong, 0u32)? }
+        let before = wrong.used_bytes()
+        assert rejected(try cuda.function.KernelParams.push_u64(mut wrong, 0u64))
+        assert wrong.used_bytes() == before
+    }
+}

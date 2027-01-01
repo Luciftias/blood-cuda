@@ -1,5 +1,5 @@
 # Local CUDA headers kept for reference only (large, not compiled, not shipped).
-reference/
+/reference/
 
 # Build / test scratch output
 *.exe

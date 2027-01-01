@@ -1,3 +1,3 @@
 Workspace {
-    members: ["cuda", "cuda.ptx", "cuda.nvrtc", "cuda.runtime", "cuda.blas", "cuda.fft", "cuda.nvvm", "examples/*"]
+    members: ["cuda", "cuda.ptx", "cuda.nvrtc", "cuda.runtime", "cuda.blas", "cuda.fft", "cuda.nvvm", "examples/*", "tools/gen_cuda_bindings"]
 }
