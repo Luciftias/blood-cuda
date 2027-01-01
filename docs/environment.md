@@ -141,6 +141,18 @@ peek 0. `cudaStreamCreate` / `cudaMemcpyAsync` / `cudaStreamSynchronize` / `cuda
 `cudaEventCreate` (handle 0 — valid), `cudaEventRecord(e, NULL)`, `cudaEventSynchronize`,
 `cudaEventElapsedTime` → 0.0548 ms, destroy → 0. 4 live tests in `cuda.runtime/runtime_tests.blood`.
 
+M5 probe (2026-12-31, `cublas64_12.dll` from the `nvidia-cublas-cu12` 12.9.2.10 wheel,
+527.5 MiB, extracted to `%USERPROFILE%\cuda-libs\cublas-12.9\` with `cublasLt64_12.dll`
+(668,673,536 B) and `nvblas64_12.dll`): `cublas64_12.dll` = 102,518,272 B, 747 exports;
+`cublasCreate_v2` → 0, `cublasGetVersion_v2` → **120902** (12.9.2), `cublasGetStatusString(0)` =
+`"success"`, `(7)` = `"an unsupported value or parameter was passed to the function"`,
+`cublasGetStream_v2` → 0 (NULL = default stream). `cublasSgemm_v2` 4×4 f32 (A = J + I, alpha 1,
+beta 0, C zeroed) → 7.0 on the diagonal, 6.0 elsewhere, as computed; `cublasSdot_v2` → 10.0,
+`cublasSnrm2_v2` → 5.4772, `cublasIsamax_v2` → 4 (1-based); `cublasDestroy_v2` → 0. Exports:
+`cublasSgemmStridedBatched` / `cublasDgemmStridedBatched` carry **no** `_v2` suffix (the `_v2`
+names are absent); every other symbol used above is `_v2`. 6 live tests in
+`cuda.blas/blas_tests.blood`.
+
 ## 3. Toolchain bootstrap (M0) — done 2026-12-31
 
 **Done.** LLVM 23.1.7 was extracted from the official `clang+llvm-23.1.7-x86_64-pc-windows-msvc.tar.zst`

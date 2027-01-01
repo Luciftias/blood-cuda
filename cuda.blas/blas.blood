@@ -1,0 +1,241 @@
+/// cuBLAS high-level routines over a `BlasContext` (`cublasHandle_t`): level 1 (`dot`, `axpy`,
+/// `nrm2`, `iamax`, `scal`) and level 3 (`gemm`, `gemm_strided_batched`). Every routine is
+/// generic over `T: BlasDatatype` (`f32` / `f64`) and dispatches on `T.dtype()` with a `match`
+/// to the `cublasS*` / `cublasD*` export — the trait stays pure (no `needs`, no `fails`).
+///
+/// Device pointers are `cuda.memory.DevicePtr` (driver package); a `cuda.runtime.RuntimeBuffer`
+/// raw `u64` converts with `DevicePtr.from_raw`.
+namespace cuda.blas;
+
+/// `cublasStatus_t` → `BlasError.Status`.
+priv fn check(rc: i32) fails { BlasError } {
+    if rc != 0i32 { fail .Status { code: rc.to_u32() } }
+}
+
+/// Reads a NUL-terminated C string (capped at 4096 bytes) into an owned `str`.
+priv fn read_cstr(addr: u64) -> str needs { std.Unsafe } {
+    let out: Vec<u8> = Vec.with_capacity(64)
+    if addr != 0u64 {
+        let p = std.ffi.Ptr<u8>.from_raw(addr)
+        let i: u64 = 0
+        while i < 4096u64 {
+            let b: u8 = p.add(i).read()
+            if b == 0u8 { break }
+            out.push(b)
+            i += 1u64
+        }
+    }
+    std.text.from_utf8_slice(out.view_of()) ?? ""
+}
+
+/// Owned `cublasHandle_t` (`cublasCreate_v2` / `cublasDestroy_v2`). Linear.
+pub linear struct BlasContext {
+    priv handle: u64
+}
+
+/// `cublasCreate_v2`.
+pub fn BlasContext.create(l: BlasLib) -> BlasContext needs { BlasCall } fails { BlasError } {
+    let h: u64 = 0u64
+    check(BlasCall.cublasCreate_v2(l.syms.cublasCreate_v2, mut h))?
+    if h == 0u64 { fail .NullHandle }
+    BlasContext { handle: h }
+}
+
+/// `cublasDestroy_v2`. Consumes the context.
+pub fn BlasContext.destroy(l: BlasLib, move c: BlasContext) needs { BlasCall } fails { BlasError } {
+    let BlasContext { handle } = move c
+    check(BlasCall.cublasDestroy_v2(l.syms.cublasDestroy_v2, handle))?
+}
+
+/// `cublasGetVersion_v2` — the cuBLAS version (12.9.x reports `12`).
+pub fn BlasContext.version(l: BlasLib, c: BlasContext) -> i32 needs { BlasCall } fails { BlasError } {
+    let v: i32 = 0i32
+    check(BlasCall.cublasGetVersion_v2(l.syms.cublasGetVersion_v2, c.handle, mut v))?
+    v
+}
+
+/// `cublasSetStream_v2` — binds the handle to a stream (`cuda.stream.Stream.ref(s)` or
+/// `StreamRef.none()` for the default stream). cuBLAS uses the driver stream handle, so a
+/// driver `Stream` works directly.
+pub fn BlasContext.set_stream(l: BlasLib, c: BlasContext, stream: cuda.stream.StreamRef)
+    needs { BlasCall } fails { BlasError } {
+    check(BlasCall.cublasSetStream_v2(l.syms.cublasSetStream_v2, c.handle, cuda.stream.StreamRef.raw(stream)))?
+}
+
+/// `cublasGetStream_v2` — the stream the handle is bound to (`0` = the default stream).
+pub fn BlasContext.stream_raw(l: BlasLib, c: BlasContext) -> u64 needs { BlasCall } fails { BlasError } {
+    let s: u64 = 0u64
+    check(BlasCall.cublasGetStream_v2(l.syms.cublasGetStream_v2, c.handle, mut s))?
+    s
+}
+
+/// `cublasSetPointerMode_v2` (`CUBLAS_POINTER_MODE_HOST` = 0, `CUBLAS_POINTER_MODE_DEVICE` = 1).
+/// The wrappers here always pass host scalars, so the default (host) pointer mode is what they
+/// expect.
+pub fn BlasContext.set_pointer_mode(l: BlasLib, c: BlasContext, mode: i32)
+    needs { BlasCall } fails { BlasError } {
+    check(BlasCall.cublasSetPointerMode_v2(l.syms.cublasSetPointerMode_v2, c.handle, mode))?
+}
+
+/// `cublasGetStatusString` — e.g. `0` → `"CUBLAS_STATUS_SUCCESS"`.
+pub fn BlasLib.status_string(l: BlasLib, code: u32) -> str needs { std.Unsafe, BlasCall } {
+    let p = BlasCall.cublasGetStatusString(l.syms.cublasGetStatusString, code.to_i32())
+    read_cstr(p)
+}
+
+/// One-element host scalar as the `@ptr` slice the cuBLAS prototypes take.
+priv fn scalar_f32(x: f32) -> Vec<f32> {
+    let v: Vec<f32> = Vec.filled(1u64, 0.0f32)
+    v[0] = x
+    v
+}
+
+priv fn scalar_f64(x: f64) -> Vec<f64> {
+    let v: Vec<f64> = Vec.filled(1u64, 0.0f64)
+    v[0] = x
+    v
+}
+
+/// `C ← alpha·op(A)·op(B) + beta·C` (`cublasSgemm_v2` / `cublasDgemm_v2`). Column-major, cuBLAS
+/// conventions: `a` is `m×k` with leading dimension `lda`, `b` is `k×n` with `ldb`, `c` is
+/// `m×n` with `ldc` (dims of the *stored* matrices, so `lda >= m` when `transa = N`).
+/// `transa` / `transb` are `CUBLAS_OP_N` (0), `CUBLAS_OP_T` (1), `CUBLAS_OP_C` (2).
+pub fn gemm<T: BlasDatatype>(l: BlasLib, c: BlasContext, transa: i32, transb: i32, m: u64, n: u64,
+    k: u64, alpha: T, a: cuda.memory.DevicePtr, lda: u64, b: cuda.memory.DevicePtr, ldb: u64,
+    beta: T, c_out: cuda.memory.DevicePtr, ldc: u64) needs { BlasCall } fails { BlasError } {
+    let dtype: i32 = T.dtype()
+    if dtype == CUDA_R_32F {
+        let av: Vec<f32> = scalar_f32(T.to_f64(alpha).to_f32())
+        let bv: Vec<f32> = scalar_f32(T.to_f64(beta).to_f32())
+        check(BlasCall.cublasSgemm_v2(l.syms.cublasSgemm_v2, c.handle, transa, transb, m.to_i32(),
+            n.to_i32(), k.to_i32(), av.view_of(), a.raw(), lda.to_i32(), b.raw(), ldb.to_i32(),
+            bv.view_of(), c_out.raw(), ldc.to_i32()))?
+    } else if dtype == CUDA_R_64F {
+        let av: Vec<f64> = scalar_f64(T.to_f64(alpha))
+        let bv: Vec<f64> = scalar_f64(T.to_f64(beta))
+        check(BlasCall.cublasDgemm_v2(l.syms.cublasDgemm_v2, c.handle, transa, transb, m.to_i32(),
+            n.to_i32(), k.to_i32(), av.view_of(), a.raw(), lda.to_i32(), b.raw(), ldb.to_i32(),
+            bv.view_of(), c_out.raw(), ldc.to_i32()))?
+    } else {
+        fail .Status { code: CUBLAS_STATUS_NOT_SUPPORTED.to_u32() }
+    }
+}
+
+/// Strided batched `gemm` (`cublasSgemmStridedBatched` / `cublasDgemmStridedBatched`):
+/// `batch` matrices of the same shape, `stride_a` / `stride_b` / `stride_c` element strides.
+pub fn gemm_strided_batched<T: BlasDatatype>(l: BlasLib, c: BlasContext, transa: i32, transb: i32,
+    m: u64, n: u64, k: u64, alpha: T, a: cuda.memory.DevicePtr, lda: u64, stride_a: i64,
+    b: cuda.memory.DevicePtr, ldb: u64, stride_b: i64, beta: T, c_out: cuda.memory.DevicePtr,
+    ldc: u64, stride_c: i64, batch: u64) needs { BlasCall } fails { BlasError } {
+    let dtype: i32 = T.dtype()
+    if dtype == CUDA_R_32F {
+        let av: Vec<f32> = scalar_f32(T.to_f64(alpha).to_f32())
+        let bv: Vec<f32> = scalar_f32(T.to_f64(beta).to_f32())
+        check(BlasCall.cublasSgemmStridedBatched(l.syms.cublasSgemmStridedBatched, c.handle,
+            transa, transb, m.to_i32(), n.to_i32(), k.to_i32(), av.view_of(), a.raw(), lda.to_i32(),
+            stride_a, b.raw(), ldb.to_i32(), stride_b, bv.view_of(), c_out.raw(), ldc.to_i32(),
+            stride_c, batch.to_i32()))?
+    } else if dtype == CUDA_R_64F {
+        let av: Vec<f64> = scalar_f64(T.to_f64(alpha))
+        let bv: Vec<f64> = scalar_f64(T.to_f64(beta))
+        check(BlasCall.cublasDgemmStridedBatched(l.syms.cublasDgemmStridedBatched, c.handle,
+            transa, transb, m.to_i32(), n.to_i32(), k.to_i32(), av.view_of(), a.raw(), lda.to_i32(),
+            stride_a, b.raw(), ldb.to_i32(), stride_b, bv.view_of(), c_out.raw(), ldc.to_i32(),
+            stride_c, batch.to_i32()))?
+    } else {
+        fail .Status { code: CUBLAS_STATUS_NOT_SUPPORTED.to_u32() }
+    }
+}
+
+/// `dot` — inner product `x·y` (`cublasSdot_v2` / `cublasDdot_v2`), `n` elements, element strides
+/// `incx` / `incy` (usually 1).
+pub fn dot<T: BlasDatatype>(l: BlasLib, c: BlasContext, n: u64, x: cuda.memory.DevicePtr,
+    incx: i32, y: cuda.memory.DevicePtr, incy: i32) -> T needs { BlasCall } fails { BlasError } {
+    let dtype: i32 = T.dtype()
+    if dtype == CUDA_R_32F {
+        let r: Vec<f32> = Vec.filled(1u64, 0.0f32)
+        check(BlasCall.cublasSdot_v2(l.syms.cublasSdot_v2, c.handle, n.to_i32(), x.raw(), incx,
+            y.raw(), incy, mut r.items.slice_mut(0u64, 1u64)))?
+        T.from_f64(r[0].to_f64())
+    } else if dtype == CUDA_R_64F {
+        let r: Vec<f64> = Vec.filled(1u64, 0.0f64)
+        check(BlasCall.cublasDdot_v2(l.syms.cublasDdot_v2, c.handle, n.to_i32(), x.raw(), incx,
+            y.raw(), incy, mut r.items.slice_mut(0u64, 1u64)))?
+        T.from_f64(r[0])
+    } else {
+        fail .Status { code: CUBLAS_STATUS_NOT_SUPPORTED.to_u32() }
+    }
+}
+
+/// `axpy` — `y ← alpha·x + y` (`cublasSaxpy_v2` / `cublasDaxpy_v2`).
+pub fn axpy<T: BlasDatatype>(l: BlasLib, c: BlasContext, n: u64, alpha: T, x: cuda.memory.DevicePtr,
+    incx: i32, y: cuda.memory.DevicePtr, incy: i32) needs { BlasCall } fails { BlasError } {
+    let dtype: i32 = T.dtype()
+    if dtype == CUDA_R_32F {
+        let av: Vec<f32> = scalar_f32(T.to_f64(alpha).to_f32())
+        check(BlasCall.cublasSaxpy_v2(l.syms.cublasSaxpy_v2, c.handle, n.to_i32(), av.view_of(),
+            x.raw(), incx, y.raw(), incy))?
+    } else if dtype == CUDA_R_64F {
+        let av: Vec<f64> = scalar_f64(T.to_f64(alpha))
+        check(BlasCall.cublasDaxpy_v2(l.syms.cublasDaxpy_v2, c.handle, n.to_i32(), av.view_of(),
+            x.raw(), incx, y.raw(), incy))?
+    } else {
+        fail .Status { code: CUBLAS_STATUS_NOT_SUPPORTED.to_u32() }
+    }
+}
+
+/// `nrm2` — Euclidean norm of `x` (`cublasSnrm2_v2` / `cublasDnrm2_v2`).
+pub fn nrm2<T: BlasDatatype>(l: BlasLib, c: BlasContext, n: u64, x: cuda.memory.DevicePtr,
+    incx: i32) -> T needs { BlasCall } fails { BlasError } {
+    let dtype: i32 = T.dtype()
+    if dtype == CUDA_R_32F {
+        let r: Vec<f32> = Vec.filled(1u64, 0.0f32)
+        check(BlasCall.cublasSnrm2_v2(l.syms.cublasSnrm2_v2, c.handle, n.to_i32(), x.raw(), incx,
+            mut r.items.slice_mut(0u64, 1u64)))?
+        T.from_f64(r[0].to_f64())
+    } else if dtype == CUDA_R_64F {
+        let r: Vec<f64> = Vec.filled(1u64, 0.0f64)
+        check(BlasCall.cublasDnrm2_v2(l.syms.cublasDnrm2_v2, c.handle, n.to_i32(), x.raw(), incx,
+            mut r.items.slice_mut(0u64, 1u64)))?
+        T.from_f64(r[0])
+    } else {
+        fail .Status { code: CUBLAS_STATUS_NOT_SUPPORTED.to_u32() }
+    }
+}
+
+/// `iamax` — 1-based index of the first element of `x` with maximum absolute value
+/// (`cublasIsamax_v2` / `cublasIdamax_v2`). Same value for `f32` and `f64`.
+pub fn iamax<T: BlasDatatype>(l: BlasLib, c: BlasContext, n: u64, x: cuda.memory.DevicePtr,
+    incx: i32) -> i32 needs { BlasCall } fails { BlasError } {
+    let dtype: i32 = T.dtype()
+    if dtype == CUDA_R_32F {
+        let r: i32 = 0i32
+        check(BlasCall.cublasIsamax_v2(l.syms.cublasIsamax_v2, c.handle, n.to_i32(), x.raw(), incx,
+            mut r))?
+        r
+    } else if dtype == CUDA_R_64F {
+        let r: i32 = 0i32
+        check(BlasCall.cublasIdamax_v2(l.syms.cublasIdamax_v2, c.handle, n.to_i32(), x.raw(), incx,
+            mut r))?
+        r
+    } else {
+        fail .Status { code: CUBLAS_STATUS_NOT_SUPPORTED.to_u32() }
+    }
+}
+
+/// `scal` — `x ← alpha·x` (`cublasSscal_v2` / `cublasDscal_v2`).
+pub fn scal<T: BlasDatatype>(l: BlasLib, c: BlasContext, n: u64, alpha: T, x: cuda.memory.DevicePtr,
+    incx: i32) needs { BlasCall } fails { BlasError } {
+    let dtype: i32 = T.dtype()
+    if dtype == CUDA_R_32F {
+        let av: Vec<f32> = scalar_f32(T.to_f64(alpha).to_f32())
+        check(BlasCall.cublasSscal_v2(l.syms.cublasSscal_v2, c.handle, n.to_i32(), av.view_of(),
+            x.raw(), incx))?
+    } else if dtype == CUDA_R_64F {
+        let av: Vec<f64> = scalar_f64(T.to_f64(alpha))
+        check(BlasCall.cublasDscal_v2(l.syms.cublasDscal_v2, c.handle, n.to_i32(), av.view_of(),
+            x.raw(), incx))?
+    } else {
+        fail .Status { code: CUBLAS_STATUS_NOT_SUPPORTED.to_u32() }
+    }
+}

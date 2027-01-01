@@ -1,0 +1,26 @@
+/// BLAS element-type tags. Pure: no `needs`, no `fails`; wrappers `match` on `T.dtype()` to pick
+/// the `cublasS*` / `cublasD*` symbol, so the type system keeps `f32` data out of `f64` calls.
+namespace cuda.blas;
+
+/// One BLAS element type: its `cudaDataType_t` code (`library_types.h`) and element size.
+/// `cudaDataType_t`: `CUDA_R_32F = 0`, `CUDA_R_64F = 1`, `CUDA_C_32F = 4`, `CUDA_C_64F = 5`.
+pub trait BlasDatatype {
+    fn dtype() -> i32;
+    fn elem_bytes() -> u64;
+    fn to_f64(v: Self) -> f64;
+    fn from_f64(x: f64) -> Self;
+}
+
+impl BlasDatatype for f32 {
+    fn dtype() -> i32 { CUDA_R_32F }
+    fn elem_bytes() -> u64 { 4u64 }
+    fn to_f64(v: f32) -> f64 { v.to_f64() }
+    fn from_f64(x: f64) -> f32 { x.to_f32() }
+}
+
+impl BlasDatatype for f64 {
+    fn dtype() -> i32 { CUDA_R_64F }
+    fn elem_bytes() -> u64 { 8u64 }
+    fn to_f64(v: f64) -> f64 { v }
+    fn from_f64(x: f64) -> f64 { x }
+}

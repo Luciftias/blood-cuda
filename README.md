@@ -5,8 +5,8 @@ A from-scratch rewrite of the [rust-cuda](https://github.com/Rust-GPU/rust-cuda)
 PTX/NVRTC/NVVM tooling and OptiX host bindings — with **no C sources, no bindgen and no CUDA
 Toolkit required to build**.
 
-> **Status: M0 ✅ M1 core ✅ M2 ✅ M3 ✅ M4 ✅ (2026-12-31).** Four packages,
-> ≈8,100 lines of Blood, **46 live tests green on the GTX 1060**, `blood check` clean, `blood lint`
+> **Status: M0 ✅ M1 core ✅ M2 ✅ M3 ✅ M4 ✅ M5 ✅ (2026-12-31).** Five packages,
+> ≈9,000 lines of Blood, **52 live tests green on the GTX 1060**, `blood check` clean, `blood lint`
 > 0 findings:
 > - `cuda/` — driver loader, generated `@indirect` symbol table (131 symbols / 155 ops), error/`CuResult` mapping, device,
 >   context + primary context (+ legacy `cuCtxCreate_v2`), module, function launch (`KernelParams`
@@ -19,12 +19,16 @@ Toolkit required to build**.
 > - `cuda.runtime/` — CUDA Runtime API over `cudart64_12.dll`: `RuntimeLib` (26 exports), checked
 >   errors (`RuntimeError`), device queries, `RuntimeBuffer` (malloc/memcpy/memset, sync + async),
 >   streams, events — a runtime buffer drives a driver `sum` kernel (`runtime_tests.blood`);
+> - `cuda.blas/` — cuBLAS 12.9 over `cublas64_12.dll`: `BlasLib`, `BlasContext` (handle, stream,
+>   pointer mode), pure `BlasDatatype` trait, generic `gemm<T>`, `gemm_strided_batched<T>`,
+>   `dot<T>`, `axpy<T>`, `nrm2<T>`, `iamax<T>` (1-based), `scal<T>` — 64×64 f32 gemm vs a CPU
+>   reference on the GTX 1060;
 > - `cuda.ptx/` — pure-Blood PTX lexer + keyword tables (port of rust-cuda's `ptx` crate);
 > - `cuda.nvrtc/` — NVRTC 12.9 wrapper: compile CUDA C to PTX/cubin at run time and launch it
 >   through `cuda` (`vadd` kernel end-to-end on the GTX 1060).
 >
-> Next: M5 `cuda.blas` (cuBLAS over `cublas64_12.dll`) → …. See
-> [docs/milestones.md](docs/milestones.md) (as-built notes for M1, M3, M2 and M4) and
+> Next: M6 `cuda.fft` (optional) or M7 `cuda.cudnn` (Pascal gap recorded) → …. See
+> [docs/milestones.md](docs/milestones.md) (as-built notes for M1, M3, M2, M4 and M5) and
 > [docs/api-surface.md](docs/api-surface.md).
 
 ## What this is (and is not)
@@ -77,7 +81,7 @@ wrappers. It means:
 |---|---|---|
 | `cuda` | CUDA Driver API: sys layer, error, driver handle, device, context, module, function, stream, event, memory, link, graph, texture/surface, external memory | `cust` + `cust_raw` (driver) |
 | `cuda.runtime` | CUDA Runtime API bindings (`cudart64_12.dll`) | `cust_raw` runtime feature |
-| `cuda.blas` | cuBLAS high- and low-level wrapper (`cublas64_12.dll`) | `blastoff` + `cust_raw` cublas/cublasLt/Xt |
+| `cuda.blas` | cuBLAS wrapper (`cublas64_12.dll`): handle/stream, `BlasDatatype` trait, generic `gemm`/`gemm_strided_batched`/`dot`/`axpy`/`nrm2`/`iamax`/`scal` (f32/f64); `cublasLt` not wrapped yet | `blastoff` + `cust_raw` cublas/cublasLt/Xt |
 | `cuda.cudnn` | cuDNN bindings and safe wrapper (`cudnn64_9.dll`) — current cuDNN 9.x needs CC 7.5+; Pascal gap documented | `cudnn` + `cudnn-sys` |
 | `cuda.ptx` | PTX lexer / parser / types — pure Blood, no DLL | `ptx` |
 | `cuda.nvrtc` | NVRTC wrapper (`nvrtc64_120_0.dll`) — runtime compilation of CUDA C (replaces device-side Rust kernels) | *(new, no upstream)* |

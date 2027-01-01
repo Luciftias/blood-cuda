@@ -1,0 +1,379 @@
+/// M5 live tests: cuBLAS 12.9 (`cublas64_12.dll`) on the GTX 1060.
+/// Exit criteria covered here: `gemm` on 64×64 f32 matrices matches a CPU reference within
+/// epsilon; `dot`, `nrm2`, `axpy`, `iamax` (1-based) verified; `BlasContext.set_stream` interacts
+/// with a driver `Stream`.
+namespace cuda.blas;
+
+/// `BlasLib.open()` (PATH search), falling back to the CUDA 12.9 cuBLAS wheel extraction folder
+/// on this machine (`%USERPROFILE%\cuda-libs\cublas-12.9\`).
+priv fn open_blas() -> BlasLib needs { WinKernel } fails { BlasError } {
+    BlasLib.open() catch { _ => {
+        BlasLib.open_path(c"C:\cuda-libs\\cublas-12.9\\cublas64_12.dll")?
+    } }
+}
+
+priv fn abs_f32(x: f32) -> f32 {
+    if x < 0.0f32 { -x } else { x }
+}
+
+priv fn abs_f64(x: f64) -> f64 {
+    if x < 0.0f64 { -x } else { x }
+}
+
+test "M5: cublas64_12 loads, the handle is created, version and status strings" {
+    provide { std.Unsafe, cuda.blas.WinKernel, cuda.blas.BlasCall } {
+        let l = open_blas() catch { e => { let _ = dbg("SKIP cublas: ${e}"); return } }
+        defer BlasLib.close(move l)
+
+        let c = BlasContext.create(l) catch { e => { let _ = dbg("SKIP cublas handle: ${e}"); return } }
+        defer BlasContext.destroy(l, move c)?
+
+        // cublasGetVersion_v2 answers 120902 for the 12.9.2.10 wheel (12 * 10000 + 9 * 100 + 2)
+        let v = BlasContext.version(l, c)?
+        assert v / 10000i32 == 12i32
+        assert BlasLib.status_string(l, CUBLAS_STATUS_SUCCESS.to_u32()) == "success"
+        assert BlasLib.status_string(l, CUBLAS_STATUS_INVALID_VALUE.to_u32()).contains("unsupported value")
+    }
+}
+
+test "M5: gemm 64x64 f32 matches a CPU reference (alpha=1, beta=0 then alpha=0.5, beta=2)" {
+    provide { std.Unsafe, cuda.blas.WinKernel, cuda.blas.BlasCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let l = open_blas() catch { e => { let _ = dbg("SKIP cublas: ${e}"); return } }
+        defer BlasLib.close(move l)
+
+        let d = cuda.sys.Driver.open() catch { e => { let _ = dbg("SKIP cuda: ${e}"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let c = BlasContext.create(l)?
+        defer BlasContext.destroy(l, move c)?
+
+        let n: u64 = 64u64
+        let nn: u64 = n * n
+        // column-major: a[i + j*n] = (i*5 + j*3) % 7 ; b[i + j*n] = (i*2 + j*11) % 5 — small integers,
+        // so every product and sum is exact in f32 and the reference comparison can be tight.
+        let av: Vec<f32> = Vec.with_capacity(nn)
+        let bv: Vec<f32> = Vec.with_capacity(nn)
+        let cv: Vec<f32> = Vec.with_capacity(nn)
+        for j in 0..n {
+            for i in 0..n {
+                av.push(((i * 5u64 + j * 3u64) % 7u64).to_f32())
+                bv.push(((i * 2u64 + j * 11u64) % 5u64).to_f32())
+                cv.push(((i + j) % 3u64).to_f32())
+            }
+        }
+
+        let da = cuda.memory.DeviceBuffer.zeroed<f32>(d, nn)?
+        defer cuda.memory.DeviceBuffer.free(d, move da)?
+        let db = cuda.memory.DeviceBuffer.zeroed<f32>(d, nn)?
+        defer cuda.memory.DeviceBuffer.free(d, move db)?
+        let dc = cuda.memory.DeviceBuffer.zeroed<f32>(d, nn)?
+        defer cuda.memory.DeviceBuffer.free(d, move dc)?
+        cuda.memory.copy_htod_f32(d, da.ptr(), av.view_of())?
+        cuda.memory.copy_htod_f32(d, db.ptr(), bv.view_of())?
+        cuda.memory.copy_htod_f32(d, dc.ptr(), cv.view_of())?
+
+        // C = 1.0 * A * B + 0.0 * C
+        gemm<f32>(l, c, CUBLAS_OP_N, CUBLAS_OP_N, n, n, n, 1.0f32, da.ptr(), n, db.ptr(), n,
+            0.0f32, dc.ptr(), n)?
+        cuda.context.Context.synchronize(d)?
+
+        let got: Vec<f32> = Vec.filled(nn, 0.0f32)
+        cuda.memory.copy_dtoh_f32(d, dc.ptr(), mut got.items.slice_mut(0u64, nn))?
+        for j in 0..n {
+            for i in 0..n {
+                let mut_sum: f64 = 0.0f64
+                for kk in 0..n {
+                    mut_sum += av[i + kk * n].to_f64() * bv[kk + j * n].to_f64()
+                }
+                let want: f32 = mut_sum.to_f32()
+                assert abs_f32(got[i + j * n] - want) <= 1e-4f32
+            }
+        }
+
+        // C = 0.5 * A * B + 2.0 * C  (beta path: C already holds A*B)
+        gemm<f32>(l, c, CUBLAS_OP_N, CUBLAS_OP_N, n, n, n, 0.5f32, da.ptr(), n, db.ptr(), n,
+            2.0f32, dc.ptr(), n)?
+        cuda.context.Context.synchronize(d)?
+        cuda.memory.copy_dtoh_f32(d, dc.ptr(), mut got.items.slice_mut(0u64, nn))?
+        for j in 0..n {
+            for i in 0..n {
+                let mut_sum: f64 = 0.0f64
+                for kk in 0..n {
+                    mut_sum += av[i + kk * n].to_f64() * bv[kk + j * n].to_f64()
+                }
+                // the first call left C = A*B, so beta terms are 2 * (A*B)
+                let want: f32 = (2.5f64 * mut_sum).to_f32()
+                assert abs_f32(got[i + j * n] - want) <= 1e-3f32
+            }
+        }
+    }
+}
+
+test "M5: gemm 16x16 f64 matches a CPU reference (transposed A path)" {
+    provide { std.Unsafe, cuda.blas.WinKernel, cuda.blas.BlasCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let l = open_blas() catch { e => { let _ = dbg("SKIP cublas: ${e}"); return } }
+        defer BlasLib.close(move l)
+
+        let d = cuda.sys.Driver.open() catch { e => { let _ = dbg("SKIP cuda: ${e}"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let c = BlasContext.create(l)?
+        defer BlasContext.destroy(l, move c)?
+
+        let n: u64 = 16u64
+        let nn: u64 = n * n
+        // A stored as n×n column-major and used transposed: op(A)[i + k*n] = A[k + i*n]
+        let av: Vec<f64> = Vec.with_capacity(nn)
+        let bv: Vec<f64> = Vec.with_capacity(nn)
+        for j in 0..n {
+            for i in 0..n {
+                av.push(((i * 3u64 + j * 7u64) % 9u64).to_f64() - 4.0f64)
+                bv.push(((i * 5u64 + j * 2u64) % 6u64).to_f64() * 0.5f64)
+            }
+        }
+
+        let da = cuda.memory.DeviceBuffer.zeroed<f64>(d, nn)?
+        defer cuda.memory.DeviceBuffer.free(d, move da)?
+        let db = cuda.memory.DeviceBuffer.zeroed<f64>(d, nn)?
+        defer cuda.memory.DeviceBuffer.free(d, move db)?
+        let dc = cuda.memory.DeviceBuffer.zeroed<f64>(d, nn)?
+        defer cuda.memory.DeviceBuffer.free(d, move dc)?
+        cuda.memory.copy_htod_f64(d, da.ptr(), av.view_of())?
+        cuda.memory.copy_htod_f64(d, db.ptr(), bv.view_of())?
+
+        gemm<f64>(l, c, CUBLAS_OP_T, CUBLAS_OP_N, n, n, n, 1.5f64, da.ptr(), n, db.ptr(), n,
+            0.0f64, dc.ptr(), n)?
+        cuda.context.Context.synchronize(d)?
+
+        let got: Vec<f64> = Vec.filled(nn, 0.0f64)
+        cuda.memory.copy_dtoh_f64(d, dc.ptr(), mut got.items.slice_mut(0u64, nn))?
+        for j in 0..n {
+            for i in 0..n {
+                let mut_sum: f64 = 0.0f64
+                for kk in 0..n {
+                    mut_sum += av[kk + i * n] * bv[kk + j * n]
+                }
+                let want: f64 = 1.5f64 * mut_sum
+                assert abs_f64(got[i + j * n] - want) <= 1e-9f64
+            }
+        }
+    }
+}
+
+test "M5: gemm_strided_batched f32 — 3 batches of 8x8" {
+    provide { std.Unsafe, cuda.blas.WinKernel, cuda.blas.BlasCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let l = open_blas() catch { e => { let _ = dbg("SKIP cublas: ${e}"); return } }
+        defer BlasLib.close(move l)
+
+        let d = cuda.sys.Driver.open() catch { e => { let _ = dbg("SKIP cuda: ${e}"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let c = BlasContext.create(l)?
+        defer BlasContext.destroy(l, move c)?
+
+        let m: u64 = 8u64
+        let batch: u64 = 3u64
+        let mm: u64 = m * m
+        let total: u64 = mm * batch
+        // batch b: a[i + j*m] = (i + 2j + b) % 4 ; b[i + j*m] = (2i + j + b) % 3
+        let av: Vec<f32> = Vec.with_capacity(total)
+        let bv: Vec<f32> = Vec.with_capacity(total)
+        for bi in 0..batch {
+            for j in 0..m {
+                for i in 0..m {
+                    av.push(((i + 2u64 * j + bi) % 4u64).to_f32())
+                    bv.push(((2u64 * i + j + bi) % 3u64).to_f32())
+                }
+            }
+        }
+
+        let da = cuda.memory.DeviceBuffer.zeroed<f32>(d, total)?
+        defer cuda.memory.DeviceBuffer.free(d, move da)?
+        let db = cuda.memory.DeviceBuffer.zeroed<f32>(d, total)?
+        defer cuda.memory.DeviceBuffer.free(d, move db)?
+        let dc = cuda.memory.DeviceBuffer.zeroed<f32>(d, total)?
+        defer cuda.memory.DeviceBuffer.free(d, move dc)?
+        cuda.memory.copy_htod_f32(d, da.ptr(), av.view_of())?
+        cuda.memory.copy_htod_f32(d, db.ptr(), bv.view_of())?
+
+        gemm_strided_batched<f32>(l, c, CUBLAS_OP_N, CUBLAS_OP_N, m, m, m, 1.0f32, da.ptr(), m,
+            mm.to_i64(), db.ptr(), m, mm.to_i64(), 0.0f32, dc.ptr(), m, mm.to_i64(), batch)?
+        cuda.context.Context.synchronize(d)?
+
+        let got: Vec<f32> = Vec.filled(total, 0.0f32)
+        cuda.memory.copy_dtoh_f32(d, dc.ptr(), mut got.items.slice_mut(0u64, total))?
+        for bi in 0..batch {
+            for j in 0..m {
+                for i in 0..m {
+                    let mut_sum: f64 = 0.0f64
+                    for kk in 0..m {
+                        let ai = bi * mm + i + kk * m
+                        let bj = bi * mm + kk + j * m
+                        mut_sum += av[ai].to_f64() * bv[bj].to_f64()
+                    }
+                    let want: f32 = mut_sum.to_f32()
+                    assert abs_f32(got[bi * mm + i + j * m] - want) <= 1e-4f32
+                }
+            }
+        }
+    }
+}
+
+test "M5: level 1 f32 — dot, nrm2, axpy, iamax (1-based), scal" {
+    provide { std.Unsafe, cuda.blas.WinKernel, cuda.blas.BlasCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let l = open_blas() catch { e => { let _ = dbg("SKIP cublas: ${e}"); return } }
+        defer BlasLib.close(move l)
+
+        let d = cuda.sys.Driver.open() catch { e => { let _ = dbg("SKIP cuda: ${e}"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let c = BlasContext.create(l)?
+        defer BlasContext.destroy(l, move c)?
+
+        let n: u64 = 8u64
+        // x = [1, -2, 3, -4, 5, -6, 7, -8] ; y = [0.5, 1.5, 2.5, ...] — |x[7]| = 8 is the max (index 8)
+        let xv: Vec<f32> = Vec.with_capacity(n)
+        let yv: Vec<f32> = Vec.with_capacity(n)
+        for i in 0..n {
+            let sign: f32 = if i % 2u64 == 0u64 { 1.0f32 } else { -1.0f32 }
+            xv.push(sign * (i + 1u64).to_f32())
+            yv.push(0.5f32 + i.to_f32())
+        }
+        let dx = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+        defer cuda.memory.DeviceBuffer.free(d, move dx)?
+        let dy = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+        defer cuda.memory.DeviceBuffer.free(d, move dy)?
+        cuda.memory.copy_htod_f32(d, dx.ptr(), xv.view_of())?
+        cuda.memory.copy_htod_f32(d, dy.ptr(), yv.view_of())?
+
+        // dot: sum x[i]*y[i] = 1*0.5 - 2*1.5 + 3*2.5 - 4*3.5 + 5*4.5 - 6*5.5 + 7*6.5 - 8*7.5 = -20
+        let dp: f32 = dot<f32>(l, c, n, dx.ptr(), 1i32, dy.ptr(), 1i32)?
+        let mut_want_dot: f64 = 0.0f64
+        for i in 0..n { mut_want_dot += xv[i].to_f64() * yv[i].to_f64() }
+        assert abs_f32(dp - mut_want_dot.to_f32()) <= 1e-4f32
+
+        // nrm2: sqrt(sum x^2) = sqrt(204)
+        let nr: f32 = nrm2<f32>(l, c, n, dx.ptr(), 1i32)?
+        let mut_want_sq: f64 = 0.0f64
+        for i in 0..n { mut_want_sq += xv[i].to_f64() * xv[i].to_f64() }
+        let want_nrm: f32 = mut_want_sq.sqrt().to_f32()
+        assert abs_f32(nr - want_nrm) <= 1e-4f32
+
+        // axpy: y <- 2*x + y
+        axpy<f32>(l, c, n, 2.0f32, dx.ptr(), 1i32, dy.ptr(), 1i32)?
+        cuda.context.Context.synchronize(d)?
+        let ygot: Vec<f32> = Vec.filled(n, 0.0f32)
+        cuda.memory.copy_dtoh_f32(d, dy.ptr(), mut ygot.items.slice_mut(0u64, n))?
+        for i in 0..n {
+            let want: f32 = 2.0f32 * xv[i] + yv[i]
+            assert abs_f32(ygot[i] - want) <= 1e-5f32
+        }
+
+        // iamax: 1-based index of max |x| = 8
+        let idx: i32 = iamax<f32>(l, c, n, dx.ptr(), 1i32)?
+        assert idx == 8i32
+
+        // scal: x <- 0.5 * x
+        scal<f32>(l, c, n, 0.5f32, dx.ptr(), 1i32)?
+        cuda.context.Context.synchronize(d)?
+        let xgot: Vec<f32> = Vec.filled(n, 0.0f32)
+        cuda.memory.copy_dtoh_f32(d, dx.ptr(), mut xgot.items.slice_mut(0u64, n))?
+        for i in 0..n {
+            assert abs_f32(xgot[i] - 0.5f32 * xv[i]) <= 1e-6f32
+        }
+
+        // f64 dot on the same data through an f64 buffer
+        let dv: Vec<f64> = Vec.with_capacity(n)
+        for i in 0..n { dv.push((i + 1u64).to_f64()) }
+        let dd = cuda.memory.DeviceBuffer.zeroed<f64>(d, n)?
+        defer cuda.memory.DeviceBuffer.free(d, move dd)?
+        cuda.memory.copy_htod_f64(d, dd.ptr(), dv.view_of())?
+        let dp64: f64 = dot<f64>(l, c, n, dd.ptr(), 1i32, dd.ptr(), 1i32)?
+        let mut_want64: f64 = 0.0f64
+        for i in 0..n { mut_want64 += dv[i] * dv[i] }
+        assert abs_f64(dp64 - mut_want64) <= 1e-9f64
+    }
+}
+
+test "M5: BlasContext.set_stream binds a driver Stream (cublasGetStream round-trips it)" {
+    provide { std.Unsafe, cuda.blas.WinKernel, cuda.blas.BlasCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let l = open_blas() catch { e => { let _ = dbg("SKIP cublas: ${e}"); return } }
+        defer BlasLib.close(move l)
+
+        let d = cuda.sys.Driver.open() catch { e => { let _ = dbg("SKIP cuda: ${e}"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let c = BlasContext.create(l)?
+        defer BlasContext.destroy(l, move c)?
+        let s = cuda.stream.Stream.create(d, cuda.stream.StreamFlags.default())?
+        defer cuda.stream.Stream.close(d, move s)?
+
+        assert BlasContext.stream_raw(l, c)? == 0u64
+        BlasContext.set_stream(l, c, cuda.stream.Stream.ref(s))?
+        assert BlasContext.stream_raw(l, c)? == cuda.stream.Stream.raw(s)
+
+        // a gemm issued on the stream, then waited for through the driver stream
+        let n: u64 = 4u64
+        let nn: u64 = n * n
+        let av: Vec<f32> = Vec.with_capacity(nn)
+        for j in 0..n { for i in 0..n { av.push(if i == j { 2.0f32 } else { 1.0f32 }) } }
+        let da = cuda.memory.DeviceBuffer.zeroed<f32>(d, nn)?
+        defer cuda.memory.DeviceBuffer.free(d, move da)?
+        let dc = cuda.memory.DeviceBuffer.zeroed<f32>(d, nn)?
+        defer cuda.memory.DeviceBuffer.free(d, move dc)?
+        cuda.memory.copy_htod_f32(d, da.ptr(), av.view_of())?
+        // C = A * A with the identity-like A (2 on the diagonal, 1 elsewhere)
+        gemm<f32>(l, c, CUBLAS_OP_N, CUBLAS_OP_N, n, n, n, 1.0f32, da.ptr(), n, da.ptr(), n,
+            0.0f32, dc.ptr(), n)?
+        cuda.stream.Stream.synchronize(d, s)?
+
+        let got: Vec<f32> = Vec.filled(nn, 0.0f32)
+        cuda.memory.copy_dtoh_f32(d, dc.ptr(), mut got.items.slice_mut(0u64, nn))?
+        // (A*A)[i,j] = sum_k A[i,k]A[k,j] = 2*1 + 2*1 + 5*... compute directly: A = J + I, A^2 = 3J + ... 
+        for j in 0..n {
+            for i in 0..n {
+                let mut_sum: f64 = 0.0f64
+                for kk in 0..n {
+                    let aik: f64 = if i == kk { 2.0f64 } else { 1.0f64 }
+                    let akj: f64 = if kk == j { 2.0f64 } else { 1.0f64 }
+                    mut_sum += aik * akj
+                }
+                assert abs_f32(got[i + j * n] - mut_sum.to_f32()) <= 1e-4f32
+            }
+        }
+
+        // back to the default stream
+        BlasContext.set_stream(l, c, cuda.stream.StreamRef.none())?
+        assert BlasContext.stream_raw(l, c)? == 0u64
+    }
+}

@@ -1,0 +1,193 @@
+/// Loader, `BlasLib` handle and the `@indirect` cuBLAS symbol table (prototypes from
+/// `reference/cuda-12/include/cublas_api.h`, CUDA 12.9 / `cublas64_12.dll`).
+namespace cuda.blas;
+
+/// Errors from the cuBLAS layer: loader boundary errors plus `cublasStatus_t` codes.
+@derive(Eq, Show)
+pub enum BlasError {
+    LibUnavailable
+    MissingSymbol { name: str }
+    NullHandle
+    Status { code: u32 }
+}
+
+/// kernel32 loader calls (exact names in `package.blood` `ffi.symbols`).
+pub extern service WinKernel {
+    pub fn load_library_ex_a(name: std.ffi.CStr, reserved: u64, flags: u32) -> u64 = "LoadLibraryExA";
+    pub fn get_proc_address(hmod: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress";
+    pub fn free_library(hmod: u64) -> i32 = "FreeLibrary";
+}
+
+/// `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`.
+pub const LOAD_SEARCH_DEFAULT_DIRS: u32 = 0x1000u32;
+/// `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`.
+pub const LOAD_SEARCH_DLL_DIR: u32 = 0x1100u32;
+
+// ---- cublasStatus_t (cublas_api.h) ----
+pub const CUBLAS_STATUS_SUCCESS: i32 = 0i32;
+pub const CUBLAS_STATUS_NOT_INITIALIZED: i32 = 1i32;
+pub const CUBLAS_STATUS_ALLOC_FAILED: i32 = 3i32;
+pub const CUBLAS_STATUS_INVALID_VALUE: i32 = 7i32;
+pub const CUBLAS_STATUS_ARCH_MISMATCH: i32 = 8i32;
+pub const CUBLAS_STATUS_MAPPING_ERROR: i32 = 11i32;
+pub const CUBLAS_STATUS_EXECUTION_FAILED: i32 = 13i32;
+pub const CUBLAS_STATUS_INTERNAL_ERROR: i32 = 14i32;
+pub const CUBLAS_STATUS_NOT_SUPPORTED: i32 = 15i32;
+pub const CUBLAS_STATUS_LICENSE_ERROR: i32 = 16i32;
+
+// ---- cublasOperation_t ----
+pub const CUBLAS_OP_N: i32 = 0i32;
+pub const CUBLAS_OP_T: i32 = 1i32;
+pub const CUBLAS_OP_C: i32 = 2i32;
+
+// ---- cublasPointerMode_t ----
+pub const CUBLAS_POINTER_MODE_HOST: i32 = 0i32;
+pub const CUBLAS_POINTER_MODE_DEVICE: i32 = 1i32;
+
+// ---- cudaDataType_t (library_types.h) ----
+pub const CUDA_R_32F: i32 = 0i32;
+pub const CUDA_R_64F: i32 = 1i32;
+pub const CUDA_C_32F: i32 = 4i32;
+pub const CUDA_C_64F: i32 = 5i32;
+
+/// Capability authorizing indirect calls into cuBLAS (sealed to this namespace).
+pub shareable extern service BlasCall {
+    @indirect priv fn cublasCreate_v2(fp: u64, mut handle: u64) -> i32;
+    @indirect priv fn cublasDestroy_v2(fp: u64, handle: u64) -> i32;
+    @indirect priv fn cublasGetVersion_v2(fp: u64, handle: u64, mut version: i32) -> i32;
+    @indirect priv fn cublasSetStream_v2(fp: u64, handle: u64, stream: u64) -> i32;
+    @indirect priv fn cublasGetStream_v2(fp: u64, handle: u64, mut stream: u64) -> i32;
+    @indirect priv fn cublasSetPointerMode_v2(fp: u64, handle: u64, mode: i32) -> i32;
+    @indirect priv fn cublasGetStatusString(fp: u64, status: i32) -> u64;
+
+    @indirect priv fn cublasSgemm_v2(fp: u64, handle: u64, transa: i32, transb: i32, m: i32, n: i32,
+        k: i32, @ptr alpha: [f32], a: u64, lda: i32, b: u64, ldb: i32, @ptr beta: [f32], c: u64,
+        ldc: i32) -> i32;
+    @indirect priv fn cublasDgemm_v2(fp: u64, handle: u64, transa: i32, transb: i32, m: i32, n: i32,
+        k: i32, @ptr alpha: [f64], a: u64, lda: i32, b: u64, ldb: i32, @ptr beta: [f64], c: u64,
+        ldc: i32) -> i32;
+    @indirect priv fn cublasSgemmStridedBatched(fp: u64, handle: u64, transa: i32, transb: i32,
+        m: i32, n: i32, k: i32, @ptr alpha: [f32], a: u64, lda: i32, stride_a: i64, b: u64, ldb: i32,
+        stride_b: i64, @ptr beta: [f32], c: u64, ldc: i32, stride_c: i64, batch: i32) -> i32;
+    @indirect priv fn cublasDgemmStridedBatched(fp: u64, handle: u64, transa: i32, transb: i32,
+        m: i32, n: i32, k: i32, @ptr alpha: [f64], a: u64, lda: i32, stride_a: i64, b: u64, ldb: i32,
+        stride_b: i64, @ptr beta: [f64], c: u64, ldc: i32, stride_c: i64, batch: i32) -> i32;
+
+    @indirect priv fn cublasSdot_v2(fp: u64, handle: u64, n: i32, x: u64, incx: i32, y: u64,
+        incy: i32, @ptr mut result: [f32]) -> i32;
+    @indirect priv fn cublasDdot_v2(fp: u64, handle: u64, n: i32, x: u64, incx: i32, y: u64,
+        incy: i32, @ptr mut result: [f64]) -> i32;
+    @indirect priv fn cublasSaxpy_v2(fp: u64, handle: u64, n: i32, @ptr alpha: [f32], x: u64,
+        incx: i32, y: u64, incy: i32) -> i32;
+    @indirect priv fn cublasDaxpy_v2(fp: u64, handle: u64, n: i32, @ptr alpha: [f64], x: u64,
+        incx: i32, y: u64, incy: i32) -> i32;
+    @indirect priv fn cublasSnrm2_v2(fp: u64, handle: u64, n: i32, x: u64, incx: i32,
+        @ptr mut result: [f32]) -> i32;
+    @indirect priv fn cublasDnrm2_v2(fp: u64, handle: u64, n: i32, x: u64, incx: i32,
+        @ptr mut result: [f64]) -> i32;
+    @indirect priv fn cublasIsamax_v2(fp: u64, handle: u64, n: i32, x: u64, incx: i32,
+        mut result: i32) -> i32;
+    @indirect priv fn cublasIdamax_v2(fp: u64, handle: u64, n: i32, x: u64, incx: i32,
+        mut result: i32) -> i32;
+    @indirect priv fn cublasSscal_v2(fp: u64, handle: u64, n: i32, @ptr alpha: [f32], x: u64,
+        incx: i32) -> i32;
+    @indirect priv fn cublasDscal_v2(fp: u64, handle: u64, n: i32, @ptr alpha: [f64], x: u64,
+        incx: i32) -> i32;
+}
+
+/// Resolved cuBLAS exports.
+pub struct BlasSymbols {
+    priv cublasCreate_v2: u64
+    priv cublasDestroy_v2: u64
+    priv cublasGetVersion_v2: u64
+    priv cublasSetStream_v2: u64
+    priv cublasGetStream_v2: u64
+    priv cublasSetPointerMode_v2: u64
+    priv cublasGetStatusString: u64
+    priv cublasSgemm_v2: u64
+    priv cublasDgemm_v2: u64
+    priv cublasSgemmStridedBatched: u64
+    priv cublasDgemmStridedBatched: u64
+    priv cublasSdot_v2: u64
+    priv cublasDdot_v2: u64
+    priv cublasSaxpy_v2: u64
+    priv cublasDaxpy_v2: u64
+    priv cublasSnrm2_v2: u64
+    priv cublasDnrm2_v2: u64
+    priv cublasIsamax_v2: u64
+    priv cublasIdamax_v2: u64
+    priv cublasSscal_v2: u64
+    priv cublasDscal_v2: u64
+}
+
+/// Handle to the loaded `cublas64_12.dll` plus its symbol table. Linear: `BlasLib.close(move l)`.
+pub linear struct BlasLib {
+    priv hmod: u64
+    priv syms: BlasSymbols
+}
+
+priv fn require_sym(hmod: u64, c_name: std.ffi.CStr, name: str) -> u64 needs { WinKernel } fails { BlasError } {
+    let fp = WinKernel.get_proc_address(hmod, c_name)
+    if fp == 0u64 {
+        let _ = WinKernel.free_library(hmod)
+        fail .MissingSymbol { name: name.clone() }
+    }
+    fp
+}
+
+priv fn resolve_symbols(hmod: u64) -> BlasSymbols needs { WinKernel } fails { BlasError } {
+    BlasSymbols {
+        cublasCreate_v2: require_sym(hmod, c"cublasCreate_v2", "cublasCreate_v2")?
+        cublasDestroy_v2: require_sym(hmod, c"cublasDestroy_v2", "cublasDestroy_v2")?
+        cublasGetVersion_v2: require_sym(hmod, c"cublasGetVersion_v2", "cublasGetVersion_v2")?
+        cublasSetStream_v2: require_sym(hmod, c"cublasSetStream_v2", "cublasSetStream_v2")?
+        cublasGetStream_v2: require_sym(hmod, c"cublasGetStream_v2", "cublasGetStream_v2")?
+        cublasSetPointerMode_v2: require_sym(hmod, c"cublasSetPointerMode_v2", "cublasSetPointerMode_v2")?
+        cublasGetStatusString: require_sym(hmod, c"cublasGetStatusString", "cublasGetStatusString")?
+        cublasSgemm_v2: require_sym(hmod, c"cublasSgemm_v2", "cublasSgemm_v2")?
+        cublasDgemm_v2: require_sym(hmod, c"cublasDgemm_v2", "cublasDgemm_v2")?
+        cublasSgemmStridedBatched: require_sym(hmod, c"cublasSgemmStridedBatched", "cublasSgemmStridedBatched")?
+        cublasDgemmStridedBatched: require_sym(hmod, c"cublasDgemmStridedBatched", "cublasDgemmStridedBatched")?
+        cublasSdot_v2: require_sym(hmod, c"cublasSdot_v2", "cublasSdot_v2")?
+        cublasDdot_v2: require_sym(hmod, c"cublasDdot_v2", "cublasDdot_v2")?
+        cublasSaxpy_v2: require_sym(hmod, c"cublasSaxpy_v2", "cublasSaxpy_v2")?
+        cublasDaxpy_v2: require_sym(hmod, c"cublasDaxpy_v2", "cublasDaxpy_v2")?
+        cublasSnrm2_v2: require_sym(hmod, c"cublasSnrm2_v2", "cublasSnrm2_v2")?
+        cublasDnrm2_v2: require_sym(hmod, c"cublasDnrm2_v2", "cublasDnrm2_v2")?
+        cublasIsamax_v2: require_sym(hmod, c"cublasIsamax_v2", "cublasIsamax_v2")?
+        cublasIdamax_v2: require_sym(hmod, c"cublasIdamax_v2", "cublasIdamax_v2")?
+        cublasSscal_v2: require_sym(hmod, c"cublasSscal_v2", "cublasSscal_v2")?
+        cublasDscal_v2: require_sym(hmod, c"cublasDscal_v2", "cublasDscal_v2")?
+    }
+}
+
+/// Loads `cublas64_12.dll` from the default search path; usually the DLL sits in the CUDA 12.9
+/// wheel folder — use `open_path` for that.
+pub fn BlasLib.open() -> BlasLib needs { WinKernel } fails { BlasError } {
+    BlasLib.open_named(c"cublas64_12.dll", LOAD_SEARCH_DEFAULT_DIRS)?
+}
+
+/// Loads `cublas64_12.dll` from an explicit absolute path.
+pub fn BlasLib.open_path(dll: std.ffi.CStr) -> BlasLib needs { WinKernel } fails { BlasError } {
+    let hmod = WinKernel.load_library_ex_a(dll, 0u64, LOAD_SEARCH_DLL_DIR)
+    if hmod == 0u64 { fail .LibUnavailable }
+    let syms = resolve_symbols(hmod) catch { e => {
+        let _ = WinKernel.free_library(hmod)
+        fail e
+    } }
+    BlasLib { hmod, syms }
+}
+
+priv fn BlasLib.open_named(name: std.ffi.CStr, flags: u32) -> BlasLib needs { WinKernel } fails { BlasError } {
+    let hmod = WinKernel.load_library_ex_a(name, 0u64, flags)
+    if hmod == 0u64 { fail .LibUnavailable }
+    let syms = resolve_symbols(hmod)?
+    BlasLib { hmod, syms }
+}
+
+/// `FreeLibrary`. Consumes the handle.
+pub fn BlasLib.close(move l: BlasLib) needs { WinKernel } {
+    let BlasLib { hmod, syms } = move l
+    let _ = syms
+    let _ = WinKernel.free_library(hmod)
+}

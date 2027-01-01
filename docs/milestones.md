@@ -15,7 +15,7 @@ package; other workspace members appear when their milestone starts.
 | M3 | `cuda.ptx` + `cuda.nvrtc` + kernel fixtures *(part of the MVP)* | ☑ done 2026-12-31 — **MVP complete** |
 | M2 | `cuda` remaining driver surface (legacy ctx, graph, texture, surface, array, external) | ✅ part 1–4 done 2026-12-31 — graphs, arrays, texture/surface (host + kernel side), legacy ctx, stream attributes + write/wait value32, VMM + external memory, `Stream.add_callback` (real `@c_fn`), `Stream.batch_mem_op`, external semaphores (import only: 999/1); open: 64-bit batch entries (driver 801), `cuMemGetHandleForAddressRange`, live external-semaphore round-trip |
 | M4 | `cuda.runtime` (cudart 12.9) | ✅ 2026-12-31 — `RuntimeLib` (26 exports), checked errors, device queries, `RuntimeBuffer` (malloc/memcpy/memset/async), streams, events; runtime buffer drives a driver `sum` kernel |
-| M5 | `cuda.blas` (blastoff, cuBLAS 12.9) | ☐ |
+| M5 | `cuda.blas` (blastoff, cuBLAS 12.9) | ✅ 2026-12-31 — `BlasLib`/`BlasContext` (21 exports), `BlasDatatype` trait; `gemm` 64×64 f32 + 16×16 f64 vs CPU reference, strided batched, `dot`/`nrm2`/`axpy`/`iamax`/`scal`, `set_stream` ↔ driver `Stream`; `cublasLt` not wrapped |
 | M6 | `cuda.fft` *(optional)* | ☐ |
 | M7 | `cuda.cudnn` (7a–7g) — constrained by the Pascal/cuDNN gap | ☐ |
 | M8 | `cuda.nvvm` *(nvPTXCompiler wrapper deferred — no Windows DLL)* | ☐ |
@@ -389,6 +389,49 @@ Done: new package `cuda.runtime/` (`package.blood`, `sys.blood`, `runtime.blood`
   dispatch by `match`), `Complex32`/`Complex64`, level 1, level 3 gemm + strided batched.
 - **Exit:** `gemm` on 64×64 f32 matrices matches a CPU reference within epsilon; `dot`, `nrm2`,
   `axpy`, `iamax` (1-based) verified; `BlasContext.set_stream` interacts with driver `Stream`.
+
+### M5 as-built notes (2026-12-31)
+
+Done: new package `cuda.blas/` (`package.blood`, `sys.blood`, `dtype.blood`, `blas.blood`,
+`blas_tests.blood`): `BlasLib` (linear loader, 21 `@indirect` exports), `BlasContext`
+(`cublasHandle_t`: `create`, `destroy`, `version`, `set_stream`, `stream_raw`,
+`set_pointer_mode`), `BlasLib.status_string`, the pure `BlasDatatype` trait (`dtype()`,
+`elem_bytes()`, `to_f64`, `from_f64`; impls for `f32`/`f64`) and the generic routines
+`gemm<T>`, `gemm_strided_batched<T>`, `dot<T>`, `axpy<T>`, `nrm2<T>`, `iamax<T>` (1-based),
+`scal<T>`. `package.blood` gained `deps: [Dep { name: "cuda", allow_ffi: true }]` (the wrappers
+take `cuda.memory.DevicePtr` and `cuda.stream.StreamRef`); `workspace.blood` gained
+`cuda.blas`. Tests: 6 → blas 6, workspace 52.
+
+- **DLL**: `cublas64_12.dll` (102,518,272 B) + `cublasLt64_12.dll` (668,673,536 B) +
+  `nvblas64_12.dll` extracted from `nvidia-cublas-cu12` 12.9.2.10 (527.5 MiB wheel) into
+  `%USERPROFILE%\cuda-libs\cublas-12.9\` with 6 headers (`cublas.h`, `cublas_v2.h`,
+  `cublas_api.h`, `cublasLt.h`, …; the four main ones copied to `reference/cuda-12/include/`).
+  `cublas64_12.dll` has 747 exports and needs `cublasLt64_12.dll` beside it
+  (`LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR`). `cublasLt64_12.dll` is not wrapped in M5.
+- **Export names**: the `_v2` suffixes are real for `cublasCreate_v2`, `cublasDestroy_v2`,
+  `cublasGetVersion_v2`, `cublasSetStream_v2`, `cublasGetStream_v2`,
+  `cublasSetPointerMode_v2`, `cublasSgemm_v2`, `cublasDgemm_v2`, `cublasSdot_v2`,
+  `cublasDdot_v2`, `cublasSaxpy_v2`, `cublasDaxpy_v2`, `cublasSnrm2_v2`, `cublasDnrm2_v2`,
+  `cublasIsamax_v2`, `cublasIdamax_v2`, `cublasSscal_v2`, `cublasDscal_v2` — but the
+  strided-batched pair is `cublasSgemmStridedBatched` / `cublasDgemmStridedBatched` **without**
+  `_v2` (an earlier `_v2` guess was corrected from `pe_exports` + `cublas_api.h`).
+  `cublasGetStatusString(cublasStatus_t)` exists and returns `"success"` for 0,
+  `"an unsupported value or parameter was passed to the function"` for 7 (not an enum name).
+- **Version**: `cublasGetVersion_v2` answers **120902** (12·10000 + 9·100 + 2) — the test checks
+  `v / 10000 == 12`.
+- **Live (GTX 1060)**: `gemm<f32>` 64×64 column-major with alpha=1, beta=0 matches the f64 CPU
+  reference (integer inputs `a[i,j] = (5i+3j) mod 7`, `b[i,j] = (2i+11j) mod 5`) within 1e-4,
+  then alpha=0.5, beta=2 re-uses the stored `C = A·B` (expected `2.5·A·B`) within 1e-3;
+  `gemm<f64>` 16×16 with `CUBLAS_OP_T` on A matches within 1e-9; `gemm_strided_batched<f32>`
+  3 batches of 8×8 (strides = 64 elements) match within 1e-4. Level 1 on n = 8: `dot` = −20.0,
+  `nrm2` = √204, `axpy` (alpha 2) exact, `iamax` = 8 (1-based), `scal` (0.5) exact, `dot<f64>`
+  within 1e-9. `set_stream`: `cublasGetStream_v2` starts at 0, equals the driver `Stream.raw`
+  after `set_stream(Stream.ref(s))`, a 4×4 gemm on the stream synchronises through
+  `Stream.synchronize` and gives (J+I)² = 7 on the diagonal, 6 elsewhere; back to `None` → 0.
+- **Blood notes**: a trait with static methods (`fn dtype() -> i32`) called inside a generic fn
+  as `T.dtype()` works, and `impl` bodies can be one-liners; a `fails` fn returning a value is
+  written `-> T needs { … } fails { … } {` (the return type comes first); `Vec::filled` is a
+  syntax error (no `::`), use `Vec.filled`.
 
 ## M6 — `cuda.fft` *(optional; not in rust-cuda)*
 

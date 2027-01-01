@@ -1,0 +1,21 @@
+/// `cuda.blas`: cuBLAS (CUDA 12.9) in Blood — `cublas64_12.dll` loaded at run time. High- and
+/// low-level routines over a cublas handle: level 1 (`dot`, `axpy`, `nrm2`, `iamax`, `scal`),
+/// level 3 `gemm` (f32/f64, plus strided batched).
+///
+/// Trust boundary: loading `cublas64_12.dll` runs trusted native code with the host process
+/// privileges. Device pointers are plain `u64` (`cuda.memory.DevicePtr.raw`); the caller keeps
+/// them valid.
+Package {
+    name: "cuda.blas"
+    caps: []
+    test_caps: [.Stdio]
+    deps: [Dep { name: "cuda", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: [
+            "@indirect",
+            "LoadLibraryExA",
+            "GetProcAddress",
+            "FreeLibrary",
+        ]
+    }
+}

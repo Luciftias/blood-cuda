@@ -65,8 +65,8 @@ A Blood workspace (`workspace.blood`) with one directory per package, each ownin
 | Package dir | Name | `ffi` symbols | Depends on |
 |---|---|---|---|
 | `cuda/` | `cuda` | `"@indirect"`, `"LoadLibraryExA"`, `"GetModuleHandleA"`, `"GetProcAddress"`, `"FreeLibrary"` | — |
-| `cuda.runtime/` | `cuda.runtime` | `"@indirect"`, `"LoadLibraryExA"`, `"GetProcAddress"`, `"FreeLibrary"` | `cuda` (tests) |
-| `cuda.blas/` | `cuda.blas` | `"@indirect"`, loader symbols | `cuda` |
+| `cuda.runtime/` | `cuda.runtime` | `"@indirect"`, `"LoadLibraryExA"`, `"GetProcAddress"`, `"FreeLibrary"` | — (tests: `cuda`) |
+| `cuda.blas/` | `cuda.blas` | `"@indirect"`, `"LoadLibraryExA"`, `"GetProcAddress"`, `"FreeLibrary"` | `cuda` |
 | `cuda.cudnn/` | `cuda.cudnn` | `"@indirect"`, loader symbols | `cuda` |
 | `cuda.ptx/` | `cuda.ptx` | none — pure Blood, no DLL | — |
 | `cuda.nvrtc/` | `cuda.nvrtc` | `"@indirect"`, loader symbols | `cuda` |

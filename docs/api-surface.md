@@ -461,40 +461,50 @@ linear RuntimeEvent   // create(l), destroy(l, move e), record(l, e), record_on(
 Interop: `RuntimeBuffer.raw(b)` is the `u64` device pointer a `cuda` driver kernel takes
 (`KernelParams.push_u64`, or `cuda.memory.DevicePtr.from_raw`).
 
-## `cuda.blas`
+## `cuda.blas` — cuBLAS 12.9 (M5)
 
-The BLAS library is its own DLL (`cublas64_12.dll`), so the package has its own loader handle:
+`cublas64_12.dll` (from the `nvidia-cublas-cu12` 12.9.2.10 wheel, 102 MB, 747 exports; it loads
+`cublasLt64_12.dll` from the same folder) — `BlasLib` linear loader + `BlasContext`
+(`cublasHandle_t`), 21 exports resolved eagerly (`cuda.blas` namespace: `sys.blood` = loader +
+sealed `BlasCall` ops + `BlasSymbols`; `dtype.blood` = the pure trait; `blas.blood` = wrappers):
 
 ```blood
-pub enum BlasError { code: u32 }                         // cublasStatus_t + boundary variants
-@repr(u32)
-pub enum BlasStatus { Success = 0, NotInitialized = 1, AllocFailed = 2, InvalidValue = 3, /* … */ }
+pub enum BlasError { LibUnavailable | MissingSymbol { name } | NullHandle | Status { code: u32 } }
+pub const CUBLAS_STATUS_SUCCESS = 0, CUBLAS_STATUS_INVALID_VALUE = 7, CUBLAS_STATUS_NOT_SUPPORTED = 15, …
+pub const CUBLAS_OP_N = 0, CUBLAS_OP_T = 1, CUBLAS_OP_C = 2
+pub const CUBLAS_POINTER_MODE_HOST = 0, CUBLAS_POINTER_MODE_DEVICE = 1
+pub const CUDA_R_32F = 0, CUDA_R_64F = 1, CUDA_C_32F = 4, CUDA_C_64F = 5
 
-linear struct BlasLib { priv hmod: u64, priv syms: BlasSymbols }   // BlasLib.open() -> BlasLib fails { BlasError }
-linear struct BlasContext { priv raw: u64 }                        // cublasHandle_t
+/// Pure trait (no needs/fails): cudaDataType_t code, element size, and scalar conversion.
+pub trait BlasDatatype { fn dtype() -> i32; fn elem_bytes() -> u64; fn to_f64(v: Self) -> f64; fn from_f64(x: f64) -> Self }
+impl BlasDatatype for f32 / f64
 
-pub fn BlasContext.create(lib: BlasLib) -> BlasContext fails { BlasError }
-pub fn BlasContext.set_stream(mut c: BlasContext, s: StreamRef) -> () fails { BlasError }
-pub fn BlasContext.set_pointer_mode(mut c: BlasContext, mode: PointerMode) -> () fails { BlasError }
-pub fn BlasContext.close(lib: BlasLib, move c: BlasContext) -> () fails { BlasError }
+linear BlasLib      // open() / open_path(dll: CStr) / close(move l); BlasLib.status_string(l, code: u32) -> str
+linear BlasContext  // create(l), destroy(l, move c), version(l, c) -> i32 (cublasGetVersion_v2 -> 120902),
+                    // set_stream(l, c, stream: cuda.stream.StreamRef), stream_raw(l, c) -> u64 (cublasGetStream_v2),
+                    // set_pointer_mode(l, c, mode: i32)
 
-/// Pure trait: only a data-type discriminant. Dispatch is a match inside the needs-bearing fn.
-pub trait BlasDatatype { fn tag() -> BlasDataType }
-pub trait Complex: BlasDatatype { fn part_tag() -> BlasDataType }
-pub trait GemmDatatype: BlasDatatype {}
-
-// level 1 (1-based indexing, cuBLAS semantics)
-pub fn BlasContext.axpy<T: BlasDatatype>(lib: BlasLib, c: BlasContext, n: i32, alpha: T, x: DevicePtr, incx: i32, mut y: DevicePtr, incy: i32) -> () fails { BlasError }
-pub fn BlasContext.dot<T: BlasDatatype>(...) -> T fails { BlasError }
-pub fn BlasContext.nrm2<T: BlasDatatype>(...) -> T fails { BlasError }
-// scal, copy, swap, iamax, iamin, rot, rotg, asum, ...
-
-// level 3
-pub fn BlasContext.gemm<T: GemmDatatype>(lib: BlasLib, c: BlasContext, transa: Transpose, transb: Transpose,
-    m: i32, n: i32, k: i32, alpha: T, a: DevicePtr, lda: i32, b: DevicePtr, ldb: i32,
-    beta: T, mut cc: DevicePtr, ldc: i32) -> () fails { BlasError }
-pub fn BlasContext.gemm_strided_batched<T: GemmDatatype>(...) -> () fails { BlasError }
+/// Routines — generic over T: BlasDatatype, dispatch on T.dtype() with a match.
+pub fn gemm<T>(l, c, transa: i32, transb: i32, m: u64, n: u64, k: u64, alpha: T,
+               a: DevicePtr, lda: u64, b: DevicePtr, ldb: u64, beta: T, c_out: DevicePtr, ldc: u64)
+pub fn gemm_strided_batched<T>(l, c, transa, transb, m, n, k, alpha, a, lda, stride_a: i64,
+               b, ldb, stride_b: i64, beta, c_out, ldc, stride_c: i64, batch: u64)
+pub fn dot<T>(l, c, n: u64, x: DevicePtr, incx: i32, y: DevicePtr, incy: i32) -> T
+pub fn axpy<T>(l, c, n: u64, alpha: T, x: DevicePtr, incx: i32, y: DevicePtr, incy: i32)
+pub fn nrm2<T>(l, c, n: u64, x: DevicePtr, incx: i32) -> T
+pub fn iamax<T>(l, c, n: u64, x: DevicePtr, incx: i32) -> i32            // 1-based
+pub fn scal<T>(l, c, n: u64, alpha: T, x: DevicePtr, incx: i32)
 ```
+
+- Column-major, cuBLAS conventions: `a` is `m×k` with `lda`, `b` `k×n` with `ldb`, `c` `m×n`
+  with `ldc` (dimensions of the *stored* matrices). Scalars (`alpha`, `beta`) are passed as
+  one-element host slices; the wrappers assume `CUBLAS_POINTER_MODE_HOST` (the default).
+- The export names are the `_v2` ones (`cublasSgemm_v2`, `cublasSdot_v2`, `cublasSaxpy_v2`,
+  `cublasSnrm2_v2`, `cublasIsamax_v2`, `cublasSscal_v2`, …) **except** the strided-batched pair,
+  which is exported without a suffix (`cublasSgemmStridedBatched`, `cublasDgemmStridedBatched`);
+  `cublasLt64_12.dll` is not wrapped yet.
+- Device pointers are `cuda.memory.DevicePtr` (a `RuntimeBuffer.raw` `u64` converts with
+  `DevicePtr.from_raw`); `set_stream` takes a `cuda.stream.StreamRef`.
 
 ## Other packages (brief)
 
