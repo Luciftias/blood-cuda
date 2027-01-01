@@ -1,0 +1,164 @@
+/// M8 live tests: libNVVM 12.9 (`nvvm64_40_0.dll`, CUDA 12.9 nvcc wheel) compiles NVVM IR to PTX
+/// and the `cuda` package loads and launches it on the GTX 1060.
+namespace cuda.nvvm;
+
+/// `dscale(x, out, n)`: `out[i] = 2·x[i]` for `i < n`, one block of n threads.
+/// NVVM IR 2.0 (`!nvvmir.version` = 2.0 / dbg 3.2) and the kernel annotation that makes libNVVM
+/// emit `.visible .entry` (without it the function is a plain `.func`).
+priv const DSCALE_IR: str = """
+target datalayout = "e-p:64:64:64-i1:8:8-i8:8:8-i16:16:16-i32:32:32-i64:64:64-f32:32:32-f64:64:64-v16:16:16-v32:32:32-v64:64:64-v128:128:128-n16:32:64"
+target triple = "nvptx64-nvidia-cuda"
+
+define void @dscale(float* %x, float* %out, i32 %n) {
+entry:
+  %tid = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()
+  %inb = icmp slt i32 %tid, %n
+  br i1 %inb, label %body, label %done
+body:
+  %p = getelementptr float, float* %x, i32 %tid
+  %v = load float, float* %p
+  %r = fmul float %v, 2.0
+  %q = getelementptr float, float* %out, i32 %tid
+  store float %r, float* %q
+  br label %done
+done:
+  ret void
+}
+
+declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()
+
+!nvvmir.version = !{!0}
+!0 = !{i32 2, i32 0, i32 3, i32 2}
+!nvvm.annotations = !{!1}
+!1 = !{void (float*, float*, i32)* @dscale, !"kernel", i32 1}
+"""
+
+/// A module with no `!nvvmir.version` metadata — libNVVM 12.9 refuses IR version 1.0.
+priv const BARE_IR: str = """
+target triple = "nvptx64-nvidia-cuda"
+
+define void @f() {
+entry:
+  ret void
+}
+"""
+
+/// `NvvmLib.open()` (PATH search), falling back to the CUDA 12.9 nvcc wheel extraction folder on
+/// this machine (`%USERPROFILE%\cuda-libs\nvvm-12.9\`).
+priv fn open_nvvm() -> NvvmLib needs { WinKernel } fails { NvvmError } {
+    NvvmLib.open() catch { _ => {
+        NvvmLib.open_path(c"C:\cuda-libs\\nvm-12.9\\nvvm64_40_0.dll")?
+    } }
+}
+
+test "M8: nvvm64_40_0.dll loads; nvvmVersion is 2.0 and nvvmIRVersion is 2.0 / dbg 3.2" {
+    provide { std.Unsafe, cuda.nvvm.WinKernel, cuda.nvvm.NvvmCall } {
+        let l = open_nvvm() catch { e => { let _ = dbg("SKIP nvvm: ${e}"); return } }
+        defer NvvmLib.close(move l)
+
+        let v = NvvmLib.version(l)?
+        assert v.major == 2i32 && v.minor == 0i32
+        let ir = NvvmLib.ir_version(l)?
+        assert ir.major_ir == 2i32 && ir.minor_ir == 0i32
+        assert ir.major_dbg == 3i32 && ir.minor_dbg == 2i32
+    }
+}
+
+test "M8: NVVM IR dscale compiles to PTX for compute_61 and cuda launches it on the GTX 1060" {
+    provide { std.Unsafe, cuda.nvvm.WinKernel, cuda.nvvm.NvvmCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let l = open_nvvm() catch { e => { let _ = dbg("SKIP nvvm: ${e}"); return } }
+        defer NvvmLib.close(move l)
+
+        let opts: Vec<std.ffi.CStr> = [c"-opt=3", c"-arch=compute_61"]
+        let ptx = NvvmLib.compile_to_ptx(l, DSCALE_IR, c"dscale.ll", opts.view_of())?
+        assert ptx.contains(".entry dscale")
+        assert ptx.contains(".target sm_61")
+
+        let d = cuda.sys.Driver.open() catch { e => { let _ = dbg("SKIP cuda: ${e}"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let m = cuda.module.Module.from_ptx(d, ptx)?
+        defer cuda.module.Module.unload(d, move m)?
+        let f = cuda.module.Module.function(d, m, c"dscale")?
+
+        let n: u64 = 8u64
+        let xs: Vec<f32> = Vec.with_capacity(n)
+        for i in 0..n { xs.push((i % 5u64).to_f32() - 1.5f32) }
+        let bx = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+        defer cuda.memory.DeviceBuffer.free(d, move bx)?
+        let bo = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+        defer cuda.memory.DeviceBuffer.free(d, move bo)?
+        cuda.memory.copy_htod_f32(d, bx.ptr(), xs.view_of())?
+
+        let params = cuda.function.KernelParams.new(d)?
+        defer cuda.function.KernelParams.close(d, move params)?
+        cuda.function.KernelParams.push_device_ptr(mut params, bx.ptr())?
+        cuda.function.KernelParams.push_device_ptr(mut params, bo.ptr())?
+        cuda.function.KernelParams.push_u32(mut params, n.to_u32())?
+
+        cuda.function.Function.launch(d, f, cuda.function.Grid.x(1u32), cuda.function.Block.x(8u32),
+            0u32, .None, params)?
+        cuda.context.Context.synchronize(d)?
+
+        let got: Vec<f32> = Vec.filled(n, 0.0f32)
+        cuda.memory.copy_dtoh_f32(d, bo.ptr(), mut got.items.slice_mut(0u64, n))?
+        for i in 0..n {
+            assert got[i] == 2.0f32 * xs[i]
+        }
+    }
+}
+
+test "M8: bad option answers NVVM_ERROR_INVALID_OPTION (7) and the program log says so" {
+    provide { std.Unsafe, cuda.nvvm.WinKernel, cuda.nvvm.NvvmCall } {
+        let l = open_nvvm() catch { e => { let _ = dbg("SKIP nvvm: ${e}"); return } }
+        defer NvvmLib.close(move l)
+
+        let p = NvvmLib.program(l)?
+        defer Program.destroy(l, move p)
+        Program.add_module(l, p, DSCALE_IR, c"dscale.ll")?
+        // verify is fine with the valid options
+        let good: Vec<std.ffi.CStr> = [c"-opt=0", c"-arch=compute_61"]
+        Program.verify(l, p, good.view_of())?
+        // an arch libNVVM 12.9 does not know is an invalid option, not a compile error
+        let bad: Vec<std.ffi.CStr> = [c"-arch=compute_99"]
+        let r: Result<(), NvvmError> = try Program.compile(l, p, bad.view_of())
+        match r {
+            .Ok(_) => assert false,
+            .Err(e) => match e {
+                .Status { code } => assert code == NVVM_ERROR_INVALID_OPTION.to_u32(),
+                _ => assert false,
+            },
+        }
+        let log = Program.log(l, p)
+        assert log.contains("unsupported option")
+    }
+}
+
+test "M8: IR without !nvvmir.version fails with CompileFailed and the version log" {
+    provide { std.Unsafe, cuda.nvvm.WinKernel, cuda.nvvm.NvvmCall } {
+        let l = open_nvvm() catch { e => { let _ = dbg("SKIP nvvm: ${e}"); return } }
+        defer NvvmLib.close(move l)
+
+        let p = NvvmLib.program(l)?
+        defer Program.destroy(l, move p)
+        Program.add_module(l, p, BARE_IR, c"bare.ll")?
+        let opts: Vec<std.ffi.CStr> = [c"-arch=compute_61"]
+        let r: Result<(), NvvmError> = try Program.compile(l, p, opts.view_of())
+        match r {
+            .Ok(_) => assert false,
+            .Err(e) => match e {
+                .CompileFailed { log } => {
+                    assert log.contains("IR version")
+                    assert log.contains("incompatible")
+                },
+                _ => assert false,
+            },
+        }
+    }
+}

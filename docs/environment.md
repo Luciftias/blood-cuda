@@ -160,6 +160,18 @@ extracted to `%USERPROFILE%\cuda-libs\cufft-12.9\` with `cufftw64_11.dll`):
 **3** (`CUFFT_INVALID_TYPE`), `nx = 0` → **8** (`CUFFT_INVALID_SIZE`), `cufftExecC2C` with a
 NULL plan → **1** (`CUFFT_INVALID_PLAN`). 5 live tests in `cuda.fft/fft_tests.blood`.
 
+M8 probe (2026-12-31, `nvvm64_40_0.dll` from the `nvidia-cuda-nvcc-cu12` 12.9.86 wheel,
+33.1 MiB, extracted to `%USERPROFILE%\cuda-libs\nvvm-12.9\` — also `libdevice.10.bc`,
+`nvvm.h`, and `ptxas.exe` 12.9 into `cuda-libs\ptxas-12.9\`): `nvvmVersion` → **2.0**,
+`nvvmIRVersion` → **2.0, 3.2** (IR, dbg IR). A module without `!nvvmir.version` answers **3**
+(`NVVM_ERROR_IR_VERSION_MISMATCH`, log `IR version 1.0 incompatible with current version 2.0`);
+with `!0 = !{i32 2, i32 0, i32 3, i32 2}` and `!nvvm.annotations` (`kernel` = 1) the IR
+`dscale(float*, float*, i32)` compiles with `-opt=3 -arch=compute_61` to PTX `.version 8.8` /
+`.target sm_61` / `.visible .entry dscale` (build `CL-36037853`, NVVM 7.0.1); without the
+annotation the output is `.visible .func`. `-arch=compute_99` → **7**
+(`NVVM_ERROR_INVALID_OPTION`, log `unsupported option`). `nvvmVerifyProgram` with
+`-opt=0 -arch=compute_61` → 0. 4 live tests in `cuda.nvvm/nvvm_tests.blood`.
+
 ## 3. Toolchain bootstrap (M0) — done 2026-12-31
 
 **Done.** LLVM 23.1.7 was extracted from the official `clang+llvm-23.1.7-x86_64-pc-windows-msvc.tar.zst`

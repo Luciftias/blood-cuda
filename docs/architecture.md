@@ -70,7 +70,7 @@ A Blood workspace (`workspace.blood`) with one directory per package, each ownin
 | `cuda.cudnn/` | `cuda.cudnn` | `"@indirect"`, loader symbols | `cuda` |
 | `cuda.ptx/` | `cuda.ptx` | none — pure Blood, no DLL | — |
 | `cuda.nvrtc/` | `cuda.nvrtc` | `"@indirect"`, loader symbols | `cuda` |
-| `cuda.nvvm/` | `cuda.nvvm` | `"@indirect"`, loader symbols | `cuda` |
+| `cuda.nvvm/` | `cuda.nvvm` | `"@indirect"`, `"LoadLibraryExA"`, `"GetProcAddress"`, `"FreeLibrary"` | — (tests: `cuda`) |
 | `cuda.optix/` | `cuda.optix` | `"@indirect"`, loader symbols | `cuda` |
 | `cuda.fft/` | `cuda.fft` *(optional)* | `"@indirect"`, `"LoadLibraryExA"`, `"GetProcAddress"`, `"FreeLibrary"` | `cuda` |
 | ~~`cuda.nvptx/`~~ | deferred | — | nvPTXCompiler has no Windows DLL ([ADR 0007](decisions/0007-pascal-library-baseline.md)) |

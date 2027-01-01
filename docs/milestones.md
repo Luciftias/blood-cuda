@@ -18,7 +18,7 @@ package; other workspace members appear when their milestone starts.
 | M5 | `cuda.blas` (blastoff, cuBLAS 12.9) | ✅ 2026-12-31 — `BlasLib`/`BlasContext` (21 exports), `BlasDatatype` trait; `gemm` 64×64 f32 + 16×16 f64 vs CPU reference, strided batched, `dot`/`nrm2`/`axpy`/`iamax`/`scal`, `set_stream` ↔ driver `Stream`; `cublasLt` not wrapped |
 | M6 | `cuda.fft` *(optional)* | ✅ 2026-12-31 — `FftLib`/`FftPlan` (8 exports), `plan_1d`, `exec` (C2C/Z2Z/R2C/C2R), `set_stream`; C2C f32 + Z2Z f64 vs a naive DFT, R2C/C2R, stream test |
 | M7 | `cuda.cudnn` (7a–7g) — constrained by the Pascal/cuDNN gap | ☐ |
-| M8 | `cuda.nvvm` *(nvPTXCompiler wrapper deferred — no Windows DLL)* | ☐ |
+| M8 | `cuda.nvvm` *(nvPTXCompiler wrapper deferred — no Windows DLL)* | ✅ 2026-12-31 — `NvvmLib`/`Program` (11 exports), `nvvmVersion` 2.0, `nvvmIRVersion` 2.0/3.2, hand-written NVVM IR 2.0 `dscale` → PTX for `compute_61` → launched on the GTX 1060; invalid option 7, missing `!nvvmir.version` → `CompileFailed` |
 | M9 | `cuda.optix` (host bindings; OptiX 7.x/8.x API) | ☐ |
 | M10 | Docs, examples, parity matrix | ☐ |
 
@@ -503,6 +503,48 @@ Sub-milestones (each ends green where the hardware allows):
   is covered by `ptxas` 12.9.
 - **Exit:** compile a tiny NVVM IR module to PTX and launch the result through `cuda`; version
   queries return CUDA 12.9 numbers.
+
+### M8 as-built notes (2026-12-31)
+
+Done: new package `cuda.nvvm/` (`package.blood`, `sys.blood`, `nvvm.blood`, `nvvm_tests.blood`):
+`NvvmLib` (linear loader, 11 `@indirect` exports: `nvvmVersion`, `nvvmIRVersion`,
+`nvvmCreateProgram`, `nvvmDestroyProgram`, `nvvmAddModuleToProgram`, `nvvmCompileProgram`,
+`nvvmVerifyProgram`, `nvvmGetCompiledResultSize`, `nvvmGetCompiledResult`,
+`nvvmGetProgramLogSize`, `nvvmGetProgramLog`), `Version` / `IrVersion`, `Program` (linear:
+`add_module`, `verify`, `compile`, `ptx`, `log`, `destroy`), `NvvmLib.program`,
+`NvvmLib.compile_to_ptx(ir, name, options)`, `NvvmError` (`LibUnavailable | MissingSymbol |
+NullProgram | InvalidArgument | CompileFailed { log } | Status { code }`) and the `NVVM_*`
+result constants. `workspace.blood` gained `cuda.nvvm`. Tests: 4 → nvvm 4, workspace 61.
+
+- **DLL**: `nvidia-cuda-nvcc-cu12` 12.9.86 wheel (34,669,845 B ≈ 33 MiB) extracted to
+  `%USERPROFILE%\cuda-libs\nvvm-12.9\` (`nvvm64_40_0.dll` 53,903,360 B,
+  `libdevice/libdevice.10.bc` 486,144 B, `include/nvvm.h` → also copied to
+  `reference/cuda-12/include/`). The wheel also carries **`ptxas.exe` (26,767,872 B)** — now in
+  `%USERPROFILE%\cuda-libs\ptxas-12.9\ptxas.exe`, which closes the M1 follow-up
+  item "`add_sm61.cubin` needs `ptxas` 12.9" (not wired into a test yet). No `nvcc.exe` in the
+  wheel.
+- **Versions**: `nvvmVersion` → **2.0**; `nvvmIRVersion` → **2.0 / 3.2** (IR and debug-info IR).
+- **NVVM IR for libNVVM 12.9** (probed with ctypes, then asserted):
+  - the module must carry `!nvvmir.version = !{!0}` / `!0 = !{i32 2, i32 0, i32 3, i32 2}` —
+    without it `nvvmCompileProgram` answers **3** (`NVVM_ERROR_IR_VERSION_MISMATCH`) and the log
+    reads `IR version 1.0 incompatible with current version 2.0`;
+  - a kernel that `cuda` can launch needs `!nvvm.annotations = !{!1}` /
+    `!1 = !{void (float*, float*, i32)* @dscale, !"kernel", i32 1}` — without it libNVVM emits
+    `.visible .func` instead of `.visible .entry`;
+  - typed pointers (`float*`, `getelementptr float, float* %x, i32 %tid`) and
+    `declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()`;
+  - options `-opt=3`, `-arch=compute_61` compile to PTX `.version 8.8` / `.target sm_61`
+    (build id `CL-36037853`, NVVM 7.0.1); `-arch=compute_99` answers **7**
+    (`NVVM_ERROR_INVALID_OPTION`) with the log line `libnvvm : error: -arch=compute_99 is an
+    unsupported option`.
+- **Live (GTX 1060)**: `dscale` (`out[i] = 2·x[i]`, 8 threads, one block) compiled by libNVVM
+  from the hand-written IR, loaded with `cuda.module.Module.from_ptx`, launched with
+  `KernelParams` (`x`, `out`, `n`) — every element equals `2·x[i]` exactly. The verify path
+  (`nvvmVerifyProgram` with `-opt=0 -arch=compute_61`) returns 0.
+- **Blood notes**: a `linear` `Program` held across `catch`/`?` paths needs
+  `defer Program.destroy(l, move p)` right after creation (a raw-`u64` destroy inside `catch`
+  does not count as consuming the linear value); `defer f(move x)` also satisfies the "consume on
+  every path" check for early `?` returns.
 
 ## M9 — `cuda.optix` (OptiX 7.x/8.x host API)
 

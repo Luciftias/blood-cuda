@@ -535,6 +535,37 @@ FftPlan.destroy(l, move p)                                 // cufftDestroy
   `cufftPlanMany`, `cufftXt*` and single-precision `f32`-real `R2C` are out of M6 scope except
   as listed above.
 
+## `cuda.nvvm` — libNVVM 12.9 (M8)
+
+`nvvm64_40_0.dll` (from `nvidia-cuda-nvcc-cu12` 12.9.86, 53.9 MB) — `NvvmLib` linear loader +
+`Program` (`nvvmProgram`) with 11 exports (`cuda.nvvm` namespace: `sys.blood`, `nvvm.blood`):
+
+```blood
+pub enum NvvmError { LibUnavailable | MissingSymbol { name } | NullProgram | InvalidArgument |
+                     CompileFailed { log } | Status { code: u32 } }
+pub const NVVM_SUCCESS = 0, NVVM_ERROR_IR_VERSION_MISMATCH = 3, NVVM_ERROR_INVALID_OPTION = 7,
+          NVVM_ERROR_COMPILATION = 9, … (nvvmResult)
+
+linear NvvmLib   // open() / open_path(dll: CStr) / close(move l)
+NvvmLib.version(l) -> Version { major, minor }               // nvvmVersion (12.9 -> 2.0)
+NvvmLib.ir_version(l) -> IrVersion { major_ir, minor_ir, major_dbg, minor_dbg }  // 2.0 / 3.2
+NvvmLib.program(l) -> Program                                // nvvmCreateProgram
+NvvmLib.compile_to_ptx(l, ir: str, name: CStr, options: [CStr]) -> str   // one-shot: program + add + compile + ptx
+
+linear Program   // add_module(l, p, ir: str, name: CStr), verify(l, p, options: [CStr]),
+                 // compile(l, p, options: [CStr])   (NVVM_ERROR_COMPILATION 9 -> CompileFailed { log }),
+                 // ptx(l, p) -> str, log(l, p) -> str, destroy(l, move p)
+```
+
+- Options are passed as `c"-opt=3"`, `c"-arch=compute_61"` (`compute_99` → `Status { 7 }`).
+- NVVM IR 2.0 requirements (libNVVM 12.9): `!nvvmir.version = !{!0}` /
+  `!0 = !{i32 2, i32 0, i32 3, i32 2}`, and for a launchable kernel
+  `!nvvm.annotations = !{!1}` / `!1 = !{void (float*, float*, i32)* @f, !"kernel", i32 1}`
+  (without it the output is a `.visible .func`, not `.entry`). Typed pointers (LLVM 7 dialect).
+- `libdevice.10.bc` ships beside the DLL (`cuda-libs\nvvm-12.9\libdevice\`); no `libdevice`
+  linking wrapper yet — a module that calls `__nv_*` functions must add it via
+  `nvvmAddModuleToProgram` itself (out of M8 scope).
+
 ## Other packages (brief)
 
 | Package | Public surface |
@@ -542,6 +573,5 @@ FftPlan.destroy(l, move p)                                 // cufftDestroy
 | `cuda.runtime` | own `RuntimeLib` handle over `cudart64_12.dll`; `RuntimeError { code: u32 }`; device/stream/event/memory (`cudaMalloc`/`cudaMemcpy`/`cudaFree`), `cudaGetErrorString`, `cudaPeekAtLastError` |
 | `cuda.ptx` | `cuda.ptx.lexer.tokenize(str) -> Tokens`, `cuda.ptx.types` (PTX types, registers, instructions), `cuda.ptx.parser` — pure Blood, no DLL, no `ffi` |
 | `cuda.nvrtc` | `NvrtcLib` handle over `nvrtc64_120_0.dll` (CUDA 12.9 NVRTC — the only one that can still target `sm_61`); `compile_to_ptx(lib, src: str, opts: [CompileOption]) -> Compiled fails { NvrtcError }`, `compile_to_cubin`, `log()` |
-| `cuda.nvvm` | `NvvmLib` handle over `nvvm64_40_0.dll`; `nvvm_version()`, `ir_version()`, `Program.new()`, `.add_module(ir)`, `.add_ptx(ptx)`, `.compile(opts) -> Compiled`, `NvvmError` |
 | `cuda.nvptx` | **deferred** — nvPTXCompiler ships as a static `.lib` only on Windows (no DLL); cannot be runtime-loaded. Needs a Toolkit link exception if ever wanted (`docs/decisions/0007`) |
 | `cuda.optix` | `OptixLib` over `nvoptix_7_host.dll` (OptiX 7.x/8.x host API); `OptixDeviceContext`, pipeline, SBT, launch. Pascal status: OptiX 7.1/8.1 documents Maxwell+ (sm_50+), OptiX 9.1 officially Turing+; RT-core features unavailable on GTX 1060 |

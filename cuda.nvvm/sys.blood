@@ -1,0 +1,134 @@
+/// Loader, `NvvmLib` handle and the `@indirect` libNVVM symbol table (prototypes from
+/// `reference/cuda-12/include/nvvm.h`, CUDA 12.9 / `nvvm64_40_0.dll`).
+namespace cuda.nvvm;
+
+/// Errors from the libNVVM layer: loader boundary errors plus `nvvmResult` codes.
+@derive(Eq, Show)
+pub enum NvvmError {
+    LibUnavailable
+    MissingSymbol { name: str }
+    NullProgram
+    InvalidArgument
+    CompileFailed { log: str }
+    Status { code: u32 }
+}
+
+/// kernel32 loader calls (exact names in `package.blood` `ffi.symbols`).
+pub extern service WinKernel {
+    pub fn load_library_ex_a(name: std.ffi.CStr, reserved: u64, flags: u32) -> u64 = "LoadLibraryExA";
+    pub fn get_proc_address(hmod: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress";
+    pub fn free_library(hmod: u64) -> i32 = "FreeLibrary";
+}
+
+/// `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`.
+pub const LOAD_SEARCH_DEFAULT_DIRS: u32 = 0x1000u32;
+/// `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`.
+pub const LOAD_SEARCH_DLL_DIR: u32 = 0x1100u32;
+
+// ---- nvvmResult (nvvm.h) ----
+pub const NVVM_SUCCESS: i32 = 0i32;
+pub const NVVM_ERROR_OUT_OF_MEMORY: i32 = 1i32;
+pub const NVVM_ERROR_PROGRAM_CREATION_FAILURE: i32 = 2i32;
+pub const NVVM_ERROR_IR_VERSION_MISMATCH: i32 = 3i32;
+pub const NVVM_ERROR_INVALID_INPUT: i32 = 4i32;
+pub const NVVM_ERROR_INVALID_PROGRAM: i32 = 5i32;
+pub const NVVM_ERROR_INVALID_IR: i32 = 6i32;
+pub const NVVM_ERROR_INVALID_OPTION: i32 = 7i32;
+pub const NVVM_ERROR_NO_MODULE_IN_PROGRAM: i32 = 8i32;
+pub const NVVM_ERROR_COMPILATION: i32 = 9i32;
+pub const NVVM_ERROR_CANCELLED: i32 = 10i32;
+
+/// Capability authorizing indirect calls into libNVVM (sealed to this namespace).
+pub shareable extern service NvvmCall {
+    @indirect priv fn nvvmVersion(fp: u64, mut major: i32, mut minor: i32) -> i32;
+    @indirect priv fn nvvmIRVersion(fp: u64, mut major_ir: i32, mut minor_ir: i32, mut major_dbg: i32,
+        mut minor_dbg: i32) -> i32;
+    @indirect priv fn nvvmCreateProgram(fp: u64, mut prog: u64) -> i32;
+    @indirect priv fn nvvmDestroyProgram(fp: u64, mut prog: u64) -> i32;
+    @indirect priv fn nvvmAddModuleToProgram(fp: u64, prog: u64, @ptr buffer: [u8], size: u64,
+        name: std.ffi.CStr) -> i32;
+    @indirect priv fn nvvmCompileProgram(fp: u64, prog: u64, num_options: i32, @ptr options: [u64]) -> i32;
+    @indirect priv fn nvvmVerifyProgram(fp: u64, prog: u64, num_options: i32, @ptr options: [u64]) -> i32;
+    @indirect priv fn nvvmGetCompiledResultSize(fp: u64, prog: u64, mut size: u64) -> i32;
+    @indirect priv fn nvvmGetCompiledResult(fp: u64, prog: u64, @ptr mut buffer: [u8]) -> i32;
+    @indirect priv fn nvvmGetProgramLogSize(fp: u64, prog: u64, mut size: u64) -> i32;
+    @indirect priv fn nvvmGetProgramLog(fp: u64, prog: u64, @ptr mut buffer: [u8]) -> i32;
+}
+
+/// Resolved libNVVM exports.
+pub struct NvvmSymbols {
+    priv nvvmVersion: u64
+    priv nvvmIRVersion: u64
+    priv nvvmCreateProgram: u64
+    priv nvvmDestroyProgram: u64
+    priv nvvmAddModuleToProgram: u64
+    priv nvvmCompileProgram: u64
+    priv nvvmVerifyProgram: u64
+    priv nvvmGetCompiledResultSize: u64
+    priv nvvmGetCompiledResult: u64
+    priv nvvmGetProgramLogSize: u64
+    priv nvvmGetProgramLog: u64
+}
+
+/// Handle to the loaded `nvvm64_40_0.dll` plus its symbol table. Linear:
+/// `NvvmLib.close(move l)`.
+pub linear struct NvvmLib {
+    priv hmod: u64
+    priv syms: NvvmSymbols
+}
+
+priv fn require_sym(hmod: u64, c_name: std.ffi.CStr, name: str) -> u64 needs { WinKernel } fails { NvvmError } {
+    let fp = WinKernel.get_proc_address(hmod, c_name)
+    if fp == 0u64 {
+        let _ = WinKernel.free_library(hmod)
+        fail .MissingSymbol { name: name.clone() }
+    }
+    fp
+}
+
+priv fn resolve_symbols(hmod: u64) -> NvvmSymbols needs { WinKernel } fails { NvvmError } {
+    NvvmSymbols {
+        nvvmVersion: require_sym(hmod, c"nvvmVersion", "nvvmVersion")?
+        nvvmIRVersion: require_sym(hmod, c"nvvmIRVersion", "nvvmIRVersion")?
+        nvvmCreateProgram: require_sym(hmod, c"nvvmCreateProgram", "nvvmCreateProgram")?
+        nvvmDestroyProgram: require_sym(hmod, c"nvvmDestroyProgram", "nvvmDestroyProgram")?
+        nvvmAddModuleToProgram: require_sym(hmod, c"nvvmAddModuleToProgram", "nvvmAddModuleToProgram")?
+        nvvmCompileProgram: require_sym(hmod, c"nvvmCompileProgram", "nvvmCompileProgram")?
+        nvvmVerifyProgram: require_sym(hmod, c"nvvmVerifyProgram", "nvvmVerifyProgram")?
+        nvvmGetCompiledResultSize: require_sym(hmod, c"nvvmGetCompiledResultSize", "nvvmGetCompiledResultSize")?
+        nvvmGetCompiledResult: require_sym(hmod, c"nvvmGetCompiledResult", "nvvmGetCompiledResult")?
+        nvvmGetProgramLogSize: require_sym(hmod, c"nvvmGetProgramLogSize", "nvvmGetProgramLogSize")?
+        nvvmGetProgramLog: require_sym(hmod, c"nvvmGetProgramLog", "nvvmGetProgramLog")?
+    }
+}
+
+/// Loads `nvvm64_40_0.dll` from the default search path; usually the DLL sits in the CUDA 12.9
+/// nvcc wheel folder — use `open_path` for that.
+pub fn NvvmLib.open() -> NvvmLib needs { WinKernel } fails { NvvmError } {
+    NvvmLib.open_named(c"nvvm64_40_0.dll", LOAD_SEARCH_DEFAULT_DIRS)?
+}
+
+/// Loads `nvvm64_40_0.dll` from an explicit absolute path.
+pub fn NvvmLib.open_path(dll: std.ffi.CStr) -> NvvmLib needs { WinKernel } fails { NvvmError } {
+    let hmod = WinKernel.load_library_ex_a(dll, 0u64, LOAD_SEARCH_DLL_DIR)
+    if hmod == 0u64 { fail .LibUnavailable }
+    let syms = resolve_symbols(hmod) catch { e => {
+        let _ = WinKernel.free_library(hmod)
+        fail e
+    } }
+    NvvmLib { hmod, syms }
+}
+
+priv fn NvvmLib.open_named(name: std.ffi.CStr, flags: u32) -> NvvmLib needs { WinKernel } fails { NvvmError } {
+    let hmod = WinKernel.load_library_ex_a(name, 0u64, flags)
+    if hmod == 0u64 { fail .LibUnavailable }
+    let syms = resolve_symbols(hmod)?
+    NvvmLib { hmod, syms }
+}
+
+/// `FreeLibrary`. Consumes the handle.
+pub fn NvvmLib.close(move l: NvvmLib) needs { WinKernel } {
+    let NvvmLib { hmod, syms } = move l
+    let _ = syms
+    let _ = WinKernel.free_library(hmod)
+}

@@ -1,0 +1,154 @@
+/// libNVVM program API: NVVM IR (LLVM IR 7.0 dialect + NVVM intrinsics, NVVM IR version 2.0 for
+/// CUDA 12.9) → PTX.
+///
+/// An IR module needs the `!nvvmir.version` metadata (`!nvvmir.version = !{!0}` /
+/// `!0 = !{i32 2, i32 0, i32 3, i32 2}` for libNVVM 12.9) and, for a kernel entry that the
+/// driver can launch, `!nvvm.annotations = !{!1}` /
+/// `!1 = !{void (float*, float*, i32)* @dscale, !"kernel", i32 1}` — without it libNVVM emits a
+/// `.visible .func` instead of a `.visible .entry`.
+namespace cuda.nvvm;
+
+/// `nvvmVersion`: CUDA 12.9 reports `2.0`.
+@derive(Copy, Eq)
+pub struct Version {
+    pub major: i32
+    pub minor: i32
+}
+
+/// `nvvmIRVersion`: IR version and debug-info IR version (CUDA 12.9: `2.0`, dbg `3.2`).
+@derive(Copy, Eq)
+pub struct IrVersion {
+    pub major_ir: i32
+    pub minor_ir: i32
+    pub major_dbg: i32
+    pub minor_dbg: i32
+}
+
+/// Owned `nvvmProgram` (`nvvmCreateProgram` / `nvvmDestroyProgram`). Linear.
+pub linear struct Program {
+    priv raw: u64
+}
+
+/// `nvvmVersion`.
+pub fn NvvmLib.version(l: NvvmLib) -> Version needs { NvvmCall } fails { NvvmError } {
+    let major: i32 = 0i32
+    let minor: i32 = 0i32
+    let rc = NvvmCall.nvvmVersion(l.syms.nvvmVersion, mut major, mut minor)
+    if rc != 0i32 { fail .Status { code: rc.to_u32() } }
+    Version { major, minor }
+}
+
+/// `nvvmIRVersion`.
+pub fn NvvmLib.ir_version(l: NvvmLib) -> IrVersion needs { NvvmCall } fails { NvvmError } {
+    let major_ir: i32 = 0i32
+    let minor_ir: i32 = 0i32
+    let major_dbg: i32 = 0i32
+    let minor_dbg: i32 = 0i32
+    let rc = NvvmCall.nvvmIRVersion(l.syms.nvvmIRVersion, mut major_ir, mut minor_ir, mut major_dbg,
+        mut minor_dbg)
+    if rc != 0i32 { fail .Status { code: rc.to_u32() } }
+    IrVersion { major_ir, minor_ir, major_dbg, minor_dbg }
+}
+
+/// `nvvmCreateProgram`.
+pub fn NvvmLib.program(l: NvvmLib) -> Program needs { NvvmCall } fails { NvvmError } {
+    let p: u64 = 0u64
+    let rc = NvvmCall.nvvmCreateProgram(l.syms.nvvmCreateProgram, mut p)
+    if rc != 0i32 { fail .Status { code: rc.to_u32() } }
+    if p == 0u64 { fail .NullProgram }
+    Program { raw: p }
+}
+
+/// `nvvmDestroyProgram`. Consumes the program.
+pub fn Program.destroy(l: NvvmLib, move p: Program) needs { NvvmCall } {
+    let Program { raw } = move p
+    let h = raw
+    let _ = NvvmCall.nvvmDestroyProgram(l.syms.nvvmDestroyProgram, mut h)
+}
+
+/// `nvvmAddModuleToProgram` — adds `ir` (NVVM IR text) under `name`.
+pub fn Program.add_module(l: NvvmLib, p: Program, ir: str, name: std.ffi.CStr)
+    needs { NvvmCall } fails { NvvmError } {
+    let bytes: Vec<u8> = std.bytes.of_str(ir)
+    let rc = NvvmCall.nvvmAddModuleToProgram(l.syms.nvvmAddModuleToProgram, p.raw, bytes.view_of(),
+        bytes.len(), name)
+    if rc != 0i32 { fail .Status { code: rc.to_u32() } }
+}
+
+/// The program log (`nvvmGetProgramLog*`), trimmed at the first NUL (`""` when unavailable).
+pub fn Program.log(l: NvvmLib, p: Program) -> str needs { std.Unsafe, NvvmCall } {
+    let size: u64 = 0u64
+    let rcs = NvvmCall.nvvmGetProgramLogSize(l.syms.nvvmGetProgramLogSize, p.raw, mut size)
+    if rcs != 0i32 || size == 0u64 { return "" }
+    let buf: Vec<u8> = Vec.filled(size, 0u8)
+    let rcg = NvvmCall.nvvmGetProgramLog(l.syms.nvvmGetProgramLog, p.raw, mut buf.items.slice_mut(0u64, size))
+    if rcg != 0i32 { return "" }
+    let n: u64 = 0u64
+    while n < size {
+        if buf[n] == 0u8 { break }
+        n += 1u64
+    }
+    let text_bytes: Vec<u8> = buf.slice(0u64, n)
+    std.text.from_utf8_slice(text_bytes.view_of()) ?? ""
+}
+
+priv fn option_addrs(options: [std.ffi.CStr]) -> Vec<u64> needs { std.Unsafe } {
+    let addrs: Vec<u64> = Vec.with_capacity(options.len())
+    for o in options { addrs.push(o.as_ptr()) }
+    addrs
+}
+
+/// `nvvmVerifyProgram` with `options` (`c"-opt=3"`, `c"-arch=compute_61"`, ...).
+pub fn Program.verify(l: NvvmLib, p: Program, options: [std.ffi.CStr])
+    needs { std.Unsafe, NvvmCall } fails { NvvmError } {
+    let addrs: Vec<u64> = option_addrs(options)
+    let rc = NvvmCall.nvvmVerifyProgram(l.syms.nvvmVerifyProgram, p.raw, options.len().to_i32(),
+        addrs.view_of())
+    if rc != 0i32 { fail .Status { code: rc.to_u32() } }
+}
+
+/// `nvvmCompileProgram` with `options`. A compilation failure
+/// (`NVVM_ERROR_COMPILATION`, 9) carries the program log in `NvvmError.CompileFailed { log }`;
+/// any other code is `NvvmError.Status { code }`.
+pub fn Program.compile(l: NvvmLib, p: Program, options: [std.ffi.CStr])
+    needs { std.Unsafe, NvvmCall } fails { NvvmError } {
+    let addrs: Vec<u64> = option_addrs(options)
+    let rc = NvvmCall.nvvmCompileProgram(l.syms.nvvmCompileProgram, p.raw, options.len().to_i32(),
+        addrs.view_of())
+    if rc == 0i32 { return }
+    if rc == NVVM_ERROR_COMPILATION {
+        fail .CompileFailed { log: Program.log(l, p) }
+    }
+    fail .Status { code: rc.to_u32() }
+}
+
+/// The compiled PTX text (`nvvmGetCompiledResultSize` + `nvvmGetCompiledResult`), trailing NUL
+/// trimmed. Valid after a successful `Program.compile`.
+pub fn Program.ptx(l: NvvmLib, p: Program) -> str needs { std.Unsafe, NvvmCall } fails { NvvmError } {
+    let size: u64 = 0u64
+    let rc = NvvmCall.nvvmGetCompiledResultSize(l.syms.nvvmGetCompiledResultSize, p.raw, mut size)
+    if rc != 0i32 { fail .Status { code: rc.to_u32() } }
+    if size == 0u64 { fail .InvalidArgument }
+    let buf: Vec<u8> = Vec.filled(size, 0u8)
+    let rc2 = NvvmCall.nvvmGetCompiledResult(l.syms.nvvmGetCompiledResult, p.raw,
+        mut buf.items.slice_mut(0u64, size))
+    if rc2 != 0i32 { fail .Status { code: rc2.to_u32() } }
+    let n: u64 = 0u64
+    while n < size {
+        if buf[n] == 0u8 { break }
+        n += 1u64
+    }
+    let text_bytes: Vec<u8> = buf.slice(0u64, n)
+    std.text.from_utf8_slice(text_bytes.view_of()) ?? ""
+}
+
+/// Convenience: one-shot compile — `program`, `add_module(ir, name)`, `compile(options)`, `ptx`,
+/// `destroy`. The returned PTX is ready for `cuda.module.Module.from_ptx`.
+pub fn NvvmLib.compile_to_ptx(l: NvvmLib, ir: str, name: std.ffi.CStr, options: [std.ffi.CStr]) -> str
+    needs { std.Unsafe, NvvmCall } fails { NvvmError } {
+    let p = NvvmLib.program(l)?
+    defer Program.destroy(l, move p)
+    Program.add_module(l, p, ir, name)?
+    Program.compile(l, p, options)?
+    Program.ptx(l, p)?
+}
