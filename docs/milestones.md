@@ -21,7 +21,7 @@ package; other workspace members appear when their milestone starts.
 | M8 | `cuda.nvvm` *(nvPTXCompiler wrapper deferred — no Windows DLL)* | ✅ 2026-12-31 — `NvvmLib`/`Program` (11 exports), `nvvmVersion` 2.0, `nvvmIRVersion` 2.0/3.2, hand-written NVVM IR 2.0 `dscale` → PTX for `compute_61` → launched on the GTX 1060; invalid option 7, missing `!nvvmir.version` → `CompileFailed` |
 | M9 | `cuda.optix` (host bindings; OptiX 7.x/8.x API) | ☐ |
 | M10 | Docs, examples, parity matrix | ✅ 2026-12-31 — 6 examples under `examples/` (`blood run <name>.main`, all OK on the GTX 1060), `docs/parity.md` (crate + item matrix with test evidence, gaps ledger), `docs/testing.md` + fixtures README brought in line with the code |
-| M11 | Project website (`site/`) — expert UI/UX redesign, de-AI-slop | ◐ 2027-01-01 — v0.1.0 showcase shipped to GitHub Pages (`gh-pages`, public repo `Luciftias/blood-cuda`); expert design-studio redesign in progress (audit → concept → in-place rewrite of `site/`) |
+| M11 | Project website (`site/`) | ◐ 2027-01-01 — local redesign and captioned introduction verified in Chrome. GitHub Pages deployment pending. |
 
 ---
 
@@ -629,14 +629,34 @@ glows, badge shields, dense card grids. The operator asked for a real expert-des
 project — not a generic AI SaaS landing page — while keeping the site zero-build, static,
 GitHub-Pages-compatible and factually exact.
 
-- [ ] Expert audit of the v0.1.0 site (slop patterns, hierarchy, typography, color, interaction)
-- [ ] Distinctive design concept + typography/color/layout grammar chosen and documented
-- [ ] In-place redesign of `site/index.html` + `site/styles.css` (+ `app.js` if the markup changes)
-- [ ] Preserve every fact/number and every link (repo files → `github.com/Luciftias/blood-cuda/blob/main/…`)
-- [ ] Preserve interactive behavior (package tabs, copy buttons, reveals, mobile nav)
-- [ ] Responsive 360–1440 px+, WCAG 2.2 AA, visible focus, keyboard, `prefers-reduced-motion`
-- [ ] Browser verification (desktop + mobile screenshots, console errors, link check)
+- [x] Audit the v0.1.0 hierarchy, typography, color and interaction
+- [x] Choose and document the visual design
+- [x] Redesign `site/index.html`, `site/styles.css` and `site/app.js` in place
+- [x] Preserve project figures, repository links and section anchors
+- [x] Preserve interactive behavior (package filters, copy buttons, labs, mobile nav)
+- [x] Verify responsive layout, visible focus, keyboard use and `prefers-reduced-motion`
+- [ ] Complete a manual WCAG 2.2 AA review
+- [x] Browser verification (desktop + mobile screenshots, console errors, link check)
 - [ ] Deploy: merge to `main`, refresh the `gh-pages` branch (current deploy flow)
+
+### M11 local site notes (2027-01-01)
+
+The old header and hero repeated links, build details and test counts before the first lab.
+The new cover pairs a short introduction with two actions, **Explore labs** and **Watch intro**.
+The poster's red processor sits on graphite above a single row of release figures. The manual
+uses dark text on warm white, system sans-serif headings and monospaced labels and code.
+The footer retains the release toolchain and hardware details.
+
+The static page uses the files in `site/assets/New/`. CSS frames the chip in the original PNG.
+The player loads the 44-second MP4 on demand. Its six transcript buttons seek to the corresponding
+passages. The English SRT is downloadable and its 16 cues also ship in WebVTT for browser captions.
+The video includes visible subtitles, so the extra track starts off. Open `site/index.html` directly
+for local playback or serve `site/` over HTTP to use the separate captions track.
+
+Chrome checks covered 320–1920 px viewports, all eight sections, all six example links, the labs,
+keyboard dismissal and focus return, video seeking and the SRT download. The 28 existing link
+destinations were retained. Repository paths were checked against the working tree. Automated
+accessibility checks found no violations on the desktop page, mobile menu or video dialog.
 
 **Post-v0.1.0 engineering backlog (not yet scheduled):**
 

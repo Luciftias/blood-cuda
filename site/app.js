@@ -122,7 +122,19 @@
       toggle.addEventListener('click', () => {
         const open = drawer.classList.toggle('is-open');
         toggle.setAttribute('aria-expanded', String(open));
+        if (open) {
+          const firstLink = drawer.querySelector('a');
+          if (firstLink) firstLink.focus();
+        }
       });
+      const closeOutside = (e) => {
+        if (drawer.classList.contains('is-open') && !drawer.contains(e.target) && !toggle.contains(e.target)) {
+          closeDrawer();
+        }
+      };
+      document.addEventListener('focusin', closeOutside);
+      document.addEventListener('click', closeOutside);
+      window.matchMedia('(max-width: 1160px)').addEventListener('change', closeDrawer);
       drawer.querySelectorAll('a').forEach((link) => {
         link.addEventListener('click', closeDrawer);
       });
@@ -134,10 +146,8 @@
       });
     }
 
-    const navLinks = Array.from(document.querySelectorAll('#desktop-nav a[href^="#"]'));
-    const sections = navLinks
-      .map((a) => document.querySelector(a.getAttribute('href')))
-      .filter(Boolean);
+    const navLinks = document.querySelectorAll('#desktop-nav a, .mobile-nav-link');
+    const sections = document.querySelectorAll('main > section[id]');
 
     if ('IntersectionObserver' in window && sections.length) {
       const io = new IntersectionObserver(
@@ -155,6 +165,63 @@
       );
       sections.forEach((sec) => io.observe(sec));
     }
+  };
+
+  // The portrait film includes visible subtitles. A separate English CC track
+  // is available on request, and the transcript also works offline.
+  const initIntro = () => {
+    const dialog = document.getElementById('intro-dialog');
+    if (!dialog.showModal) return;
+
+    const watch = document.getElementById('watch-intro');
+    const video = dialog.querySelector('video');
+    const track = video.querySelector('track');
+    const chapters = Array.from(dialog.querySelectorAll('[data-start]'));
+    const fallback = dialog.querySelector('.intro-fallback');
+
+    const play = () => {
+      // If automatic playback is blocked, the native play control remains available.
+      video.play().catch(() => {
+        if (video.error) fallback.hidden = false;
+      });
+    };
+
+    watch.addEventListener('click', (e) => {
+      if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+      e.preventDefault();
+      dialog.showModal();
+      if (!video.src || video.error) {
+        fallback.hidden = true;
+        video.src = watch.href;
+        // Browsers treat file:// caption files as an opaque cross-origin resource.
+        if (location.protocol !== 'file:') track.src = track.dataset.src;
+      }
+      play();
+    });
+    video.addEventListener('error', () => {
+      fallback.hidden = false;
+    });
+    chapters.forEach((button) => {
+      button.addEventListener('click', () => {
+        video.currentTime = Number(button.dataset.start);
+        play();
+      });
+    });
+    video.addEventListener('timeupdate', () => {
+      const active = chapters.findLast((button) => Number(button.dataset.start) <= video.currentTime);
+      for (const button of chapters) {
+        if (button === active) button.setAttribute('aria-current', 'time');
+        else button.removeAttribute('aria-current');
+      }
+    });
+    dialog.querySelector('.intro-close').addEventListener('click', () => dialog.close());
+    dialog.addEventListener('click', (e) => {
+      if (e.target === dialog) dialog.close();
+    });
+    dialog.addEventListener('close', () => {
+      video.pause();
+      watch.focus({ preventScroll: true });
+    });
   };
 
   /* ------------------------------------------------------------------------
@@ -1486,8 +1553,29 @@
         if (e.target === modal) closeModal();
       });
       document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && !modal.classList.contains('is-hidden')) {
+        if (modal.classList.contains('is-hidden')) return;
+        if (e.key === 'Escape') {
           closeModal();
+          return;
+        }
+        // Focus trap: cycle Tab within the open dialog.
+        if (e.key === 'Tab') {
+          const focusables = Array.from(
+            modal.querySelectorAll(
+              'a[href], button:not([disabled]), input:not([disabled]), [tabindex]:not([tabindex="-1"])'
+            )
+          );
+          if (!focusables.length) return;
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          const active = document.activeElement;
+          if (e.shiftKey && (active === first || !modal.contains(active))) {
+            e.preventDefault();
+            last.focus();
+          } else if (!e.shiftKey && active === last) {
+            e.preventDefault();
+            first.focus();
+          }
         }
       });
     }
@@ -1498,6 +1586,7 @@
      ------------------------------------------------------------------------ */
   document.addEventListener('DOMContentLoaded', () => {
     initNav();
+    initIntro();
     initArenaLab();
     initLinearLab();
     initArchExplorer();
