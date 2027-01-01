@@ -21,6 +21,7 @@ package; other workspace members appear when their milestone starts.
 | M8 | `cuda.nvvm` *(nvPTXCompiler wrapper deferred — no Windows DLL)* | ✅ 2026-12-31 — `NvvmLib`/`Program` (11 exports), `nvvmVersion` 2.0, `nvvmIRVersion` 2.0/3.2, hand-written NVVM IR 2.0 `dscale` → PTX for `compute_61` → launched on the GTX 1060; invalid option 7, missing `!nvvmir.version` → `CompileFailed` |
 | M9 | `cuda.optix` (host bindings; OptiX 7.x/8.x API) | ☐ |
 | M10 | Docs, examples, parity matrix | ✅ 2026-12-31 — 6 examples under `examples/` (`blood run <name>.main`, all OK on the GTX 1060), `docs/parity.md` (crate + item matrix with test evidence, gaps ledger), `docs/testing.md` + fixtures README brought in line with the code |
+| M11 | Project website (`site/`) — expert UI/UX redesign, de-AI-slop | ◐ 2027-01-01 — v0.1.0 showcase shipped to GitHub Pages (`gh-pages`, public repo `Luciftias/blood-cuda`); expert design-studio redesign in progress (audit → concept → in-place rewrite of `site/`) |
 
 ---
 
@@ -614,3 +615,36 @@ Done: `examples/` (6 packages, workspace members via `examples/*`), `docs/parity
   `FftPlan.destroy`) are wrapped in a `needs`-carrying `close_*` helper that swallows the status
   so `defer close_ctx(l, move c)` satisfies the linear check. A `fn` returning a value with
   `needs`/`fails` is written `-> T needs { … } fails { … } {` (return type first).
+
+## M11 — Project website & expert UI/UX redesign (post-v0.1.0)
+
+**Context (2027-01-01):** the repository is public at <https://github.com/Luciftias/blood-cuda>
+with the `v0.1.0` tag. The v0.1.0 website is a zero-build static showcase in `site/`
+(`index.html` ~1.1k lines, `styles.css` ~3.0k, `app.js` ~1.5k, `assets/`), served by GitHub Pages
+from the `gh-pages` branch. Operator feedback: despite the custom "Silicon Die & Oscilloscope"
+theme, the page reads as generic AI-generated ("AI-slop") — dark + neon crimson/CUDA-green/cyan
+glows, badge shields, dense card grids. The operator asked for a real expert-designer pass.
+
+**Goal:** a distinctive, credible design for a low-level GPU-compute / programming-language
+project — not a generic AI SaaS landing page — while keeping the site zero-build, static,
+GitHub-Pages-compatible and factually exact.
+
+- [ ] Expert audit of the v0.1.0 site (slop patterns, hierarchy, typography, color, interaction)
+- [ ] Distinctive design concept + typography/color/layout grammar chosen and documented
+- [ ] In-place redesign of `site/index.html` + `site/styles.css` (+ `app.js` if the markup changes)
+- [ ] Preserve every fact/number and every link (repo files → `github.com/Luciftias/blood-cuda/blob/main/…`)
+- [ ] Preserve interactive behavior (package tabs, copy buttons, reveals, mobile nav)
+- [ ] Responsive 360–1440 px+, WCAG 2.2 AA, visible focus, keyboard, `prefers-reduced-motion`
+- [ ] Browser verification (desktop + mobile screenshots, console errors, link check)
+- [ ] Deploy: merge to `main`, refresh the `gh-pages` branch (current deploy flow)
+
+**Post-v0.1.0 engineering backlog (not yet scheduled):**
+
+- CI workflow: T0-only on push/PR (`blood check`, `blood lint`, `cuda.ptx` tests; live GPU tests
+  skip without a driver) — Blood v0.0.28 install step needed.
+- `BLOOD_CUDA_LIBS` env-var DLL root is already implemented in the test/example loaders and
+  documented in `docs/testing.md` (`<root>\<lib>-12.9\…`, default `%USERPROFILE%\cuda-libs`).
+- M7 `cuda.cudnn` 7a (`sys`, `error`, `context`, `data_type`, `tensor`) — loader/descriptor tests
+  only on Pascal; numerical tests need CC 7.5+.
+- M9 `cuda.optix` — needs `nvoptix_7_host.dll` (driver/Toolkit, not a pip wheel).
+- `add_sm61.cubin` build with the extracted `ptxas.exe` 12.9 (`cuda-libs\ptxas-12.9\`).
