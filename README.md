@@ -10,6 +10,7 @@
 </p>
 
 <p align="center">
+  <a href="https://luciftias.github.io/blood-cuda/"><img src="https://img.shields.io/badge/interactive_site-luciftias.github.io%2Fblood--cuda-E11D48?style=flat-square&labelColor=0F172A" alt="Interactive Site" /></a>
   <img src="https://img.shields.io/badge/release-v0.1.0-DC143C?style=flat-square&labelColor=0F172A" alt="Release v0.1.0" />
   <img src="https://img.shields.io/badge/language-Blood_v0.0.28-DC143C?style=flat-square&labelColor=0F172A" alt="Blood v0.0.28" />
   <img src="https://img.shields.io/badge/driver_ABI-CUDA_13.0_(nvcuda.dll)-76B900?style=flat-square&labelColor=0F172A" alt="CUDA Driver API 13.0" />
@@ -20,6 +21,7 @@
 </p>
 
 <p align="center">
+  <a href="https://luciftias.github.io/blood-cuda/"><strong>Interactive Site &#8599;</strong></a> &middot;
   <a href="#1-overview">Overview</a> &middot;
   <a href="#2-telemetry--comparison">Telemetry &amp; Charts</a> &middot;
   <a href="#3-architecture--runtime-ffi-bridge">Architecture</a> &middot;
@@ -516,6 +518,7 @@ Nine of eleven milestones (including the `M0` + `M1` + `M3` MVP) are complete an
 ├── cuda.nvvm/               # libNVVM 12.9 IR compiler (nvvm64_40_0.dll, 11 exports)
 ├── cuda.ptx/                # Pure-Blood PTX lexer & keyword tables (zero FFI)
 ├── examples/                # Six standalone runnable Blood packages
+├── site/                    # Interactive web showcase deployed to GitHub Pages
 └── docs/                    # Architecture, ABI, ADRs (0001–0008), parity matrix, diagrams
 ```
 
