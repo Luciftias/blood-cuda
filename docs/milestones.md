@@ -21,7 +21,7 @@ package; other workspace members appear when their milestone starts.
 | M8 | `cuda.nvvm` *(nvPTXCompiler wrapper deferred — no Windows DLL)* | ✅ 2026-12-31 — `NvvmLib`/`Program` (11 exports), `nvvmVersion` 2.0, `nvvmIRVersion` 2.0/3.2, hand-written NVVM IR 2.0 `dscale` → PTX for `compute_61` → launched on the GTX 1060; invalid option 7, missing `!nvvmir.version` → `CompileFailed` |
 | M9 | `cuda.optix` (host bindings; OptiX 7.x/8.x API) | ☐ |
 | M10 | Docs, examples, parity matrix | ✅ 2026-12-31 — 6 examples under `examples/` (`blood run <name>.main`, all OK on the GTX 1060), `docs/parity.md` (crate + item matrix with test evidence, gaps ledger), `docs/testing.md` + fixtures README brought in line with the code |
-| M11 | Project website (`site/`) | ◐ 2027-01-01 — local redesign and captioned introduction verified in Chrome. GitHub Pages deployment pending. |
+| M11 | Project website (`site/`) | ◐ 2027-01-01 — [redesign and captioned introduction published](https://luciftias.github.io/blood-cuda/). Manual WCAG review remains open. |
 
 ---
 
@@ -637,9 +637,9 @@ GitHub-Pages-compatible and factually exact.
 - [x] Verify responsive layout, visible focus, keyboard use and `prefers-reduced-motion`
 - [ ] Complete a manual WCAG 2.2 AA review
 - [x] Browser verification (desktop + mobile screenshots, console errors, link check)
-- [ ] Deploy: merge to `main`, refresh the `gh-pages` branch (current deploy flow)
+- [x] Publish the site from `main` to GitHub Pages through the `gh-pages` branch
 
-### M11 local site notes (2027-01-01)
+### M11 site notes (2027-01-01)
 
 The old header and hero repeated links, build details and test counts before the first lab.
 The new cover pairs a short introduction with two actions, **Explore labs** and **Watch intro**.
@@ -657,6 +657,12 @@ Chrome checks covered 320–1920 px viewports, all eight sections, all six examp
 keyboard dismissal and focus return, video seeking and the SRT download. The 28 existing link
 destinations were retained. Repository paths were checked against the working tree. Automated
 accessibility checks found no violations on the desktop page, mobile menu or video dialog.
+
+[Pages deployment 53191413999](https://github.com/Luciftias/blood-cuda/actions/runs/53191413999)
+published `site/` from `b8428d6` at the root of `gh-pages` in `604f87d`, retaining `.nojekyll`.
+The live HTML, CSS, JavaScript, logo, cover and caption files matched the local files byte for
+byte. The video endpoint served a partial request with HTTP 206. Chrome played the live video,
+loaded all 16 captions and sought to all six transcript passages.
 
 **Post-v0.1.0 engineering backlog (not yet scheduled):**
 
