@@ -1,0 +1,68 @@
+1
+00:00:00,150 --> 00:00:02,790
+Forget to free a GPU buffer?
+
+2
+00:00:02,900 --> 00:00:04,850
+Your code won't compile.
+
+3
+00:00:05,040 --> 00:00:08,400
+In Blood CUDA, that buffer
+has a linear type.
+
+4
+00:00:08,580 --> 00:00:11,390
+The compiler checks that
+you give up ownership
+
+5
+00:00:11,400 --> 00:00:12,940
+exactly once.
+
+6
+00:00:13,210 --> 00:00:15,430
+On Windows, you can build
+
+7
+00:00:15,440 --> 00:00:17,470
+without the CUDA Toolkit.
+
+8
+00:00:17,560 --> 00:00:21,540
+Your app loads the NVIDIA driver
+at runtime.
+
+9
+00:00:21,890 --> 00:00:24,750
+So, how does it do on real hardware?
+
+10
+00:00:24,930 --> 00:00:27,530
+On a GeForce GTX 1060,
+
+11
+00:00:27,590 --> 00:00:30,940
+the project reports
+all 61 tests passed.
+
+12
+00:00:31,120 --> 00:00:33,790
+In one matrix multiplication test,
+
+13
+00:00:33,800 --> 00:00:36,300
+all 4,096 results
+
+14
+00:00:36,310 --> 00:00:39,210
+matched the CPU reference exactly.
+
+15
+00:00:39,580 --> 00:00:41,130
+Explore Blood CUDA
+
+16
+00:00:41,140 --> 00:00:43,560
+and try the examples on GitHub.
+
