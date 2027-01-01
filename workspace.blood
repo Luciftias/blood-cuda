@@ -1,3 +1,3 @@
 Workspace {
-    members: ["cuda", "cuda.ptx", "cuda.nvrtc", "cuda.runtime", "cuda.blas"]
+    members: ["cuda", "cuda.ptx", "cuda.nvrtc", "cuda.runtime", "cuda.blas", "cuda.fft"]
 }

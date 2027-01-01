@@ -16,7 +16,7 @@ package; other workspace members appear when their milestone starts.
 | M2 | `cuda` remaining driver surface (legacy ctx, graph, texture, surface, array, external) | ✅ part 1–4 done 2026-12-31 — graphs, arrays, texture/surface (host + kernel side), legacy ctx, stream attributes + write/wait value32, VMM + external memory, `Stream.add_callback` (real `@c_fn`), `Stream.batch_mem_op`, external semaphores (import only: 999/1); open: 64-bit batch entries (driver 801), `cuMemGetHandleForAddressRange`, live external-semaphore round-trip |
 | M4 | `cuda.runtime` (cudart 12.9) | ✅ 2026-12-31 — `RuntimeLib` (26 exports), checked errors, device queries, `RuntimeBuffer` (malloc/memcpy/memset/async), streams, events; runtime buffer drives a driver `sum` kernel |
 | M5 | `cuda.blas` (blastoff, cuBLAS 12.9) | ✅ 2026-12-31 — `BlasLib`/`BlasContext` (21 exports), `BlasDatatype` trait; `gemm` 64×64 f32 + 16×16 f64 vs CPU reference, strided batched, `dot`/`nrm2`/`axpy`/`iamax`/`scal`, `set_stream` ↔ driver `Stream`; `cublasLt` not wrapped |
-| M6 | `cuda.fft` *(optional)* | ☐ |
+| M6 | `cuda.fft` *(optional)* | ✅ 2026-12-31 — `FftLib`/`FftPlan` (8 exports), `plan_1d`, `exec` (C2C/Z2Z/R2C/C2R), `set_stream`; C2C f32 + Z2Z f64 vs a naive DFT, R2C/C2R, stream test |
 | M7 | `cuda.cudnn` (7a–7g) — constrained by the Pascal/cuDNN gap | ☐ |
 | M8 | `cuda.nvvm` *(nvPTXCompiler wrapper deferred — no Windows DLL)* | ☐ |
 | M9 | `cuda.optix` (host bindings; OptiX 7.x/8.x API) | ☐ |
@@ -438,6 +438,38 @@ take `cuda.memory.DevicePtr` and `cuda.stream.StreamRef`); `workspace.blood` gai
 - `FftLib` over `cufft64_11.dll` (`nvidia-cufft-cu12` 11.4.1.4); `FftPlan.create(kind, size)`,
   `exec` (C2C/Z2Z on f32/f64), `set_stream`, `destroy`.
 - **Exit:** 1D complex FFT matches a naive DFT; only if the user wants cuFFT.
+
+### M6 as-built notes (2026-12-31)
+
+Done: new package `cuda.fft/` (`package.blood`, `sys.blood`, `fft.blood`, `fft_tests.blood`):
+`FftLib` (linear loader, 8 `@indirect` exports: `cufftPlan1d`, `cufftDestroy`, `cufftSetStream`,
+`cufftGetVersion`, `cufftExecC2C`, `cufftExecZ2Z`, `cufftExecR2C`, `cufftExecC2R`), `FftPlan`
+(linear: `kind` / `size` / `batch` accessors, `exec` dispatching on the plan's `cufftType`,
+`set_stream`, `destroy`), `FftLib.plan_1d(size, kind, batch)`, `FftLib.version`, `FftError`
+(`LibUnavailable | MissingSymbol | NullHandle | Status { code }`) and the `cufftResult` /
+`cufftType` / `CUFFT_FORWARD` / `CUFFT_INVERSE` constants. `package.blood` has
+`deps: [Dep { name: "cuda", allow_ffi: true }]`; `workspace.blood` gained `cuda.fft`. Tests: 5 →
+fft 5, workspace 57.
+
+- **DLL**: `cufft64_11.dll` (287,136,768 B, 59 exports) + `cufftw64_11.dll` (163,328 B) from
+  `nvidia-cufft-cu12` 11.4.1.4 (190.8 MiB wheel) into
+  `%USERPROFILE%\cuda-libs\cufft-12.9\` with 4 headers (`cufft.h`, `cufftXt.h` copied
+  to `reference/cuda-12/include/`). `cufftGetVersion` → **11401** (11.4.1).
+- **Constants** verified from `cufft.h`: `CUFFT_C2C` = 0x29, `CUFFT_R2C` = 0x2a, `CUFFT_C2R` =
+  0x2c, `CUFFT_Z2Z` = 0x69, `CUFFT_D2Z` = 0x6a, `CUFFT_Z2D` = 0x6c; `CUFFT_FORWARD` = −1,
+  `CUFFT_INVERSE` = 1; results 0..0x10 (`CUFFT_INVALID_PLAN` = 1, `CUFFT_INVALID_TYPE` = 3,
+  `CUFFT_INVALID_SIZE` = 8, `CUFFT_NOT_SUPPORTED` = 0x10). Probe: `cufftPlan1d` with type 99 → 3,
+  nx 0 → 8, `cufftExecC2C` with a NULL plan → 1 (ctypes, 2026-12-31).
+- **Live (GTX 1060)**: C2C f32 n = 16 forward matches the naive f64 DFT within 1e-3 and the
+  inverse returns `n·x` within 5e-2; Z2Z f64 n = 8 matches within 1e-9 and round-trips within
+  1e-8; R2C f32 n = 8 gives the 5 packed bins (`n/2+1`) within 1e-3 and C2R returns `n·x` within
+  1e-2; on a driver `Stream` (`set_stream(Stream.ref(s))`, Z2Z n = 8) the result is visible after
+  `Stream.synchronize`. Plans are created with `batch = 1`; complex data is interleaved
+  `(re, im)` pairs in `f32`/`f64` device buffers (`2n` elements).
+- **Blood notes**: `let mut` is refused (`old_syntax`) — plain `let` locals are mutable until
+  borrowed; a struct of exactly 64 bytes of copyable fields triggers the lint advice
+  `unmarked_copy` → `@derive(Copy)` on `FftSymbols`; `std.f64.sin` / `std.f64.cos` exist
+  (`std/math/trig.blood`); `Vec::filled` is not valid syntax (use `Vec.filled`).
 
 ## M7 — `cuda.cudnn` (from `cudnn` + `cudnn-sys`)
 

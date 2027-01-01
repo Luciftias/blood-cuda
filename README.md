@@ -5,8 +5,8 @@ A from-scratch rewrite of the [rust-cuda](https://github.com/Rust-GPU/rust-cuda)
 PTX/NVRTC/NVVM tooling and OptiX host bindings — with **no C sources, no bindgen and no CUDA
 Toolkit required to build**.
 
-> **Status: M0 ✅ M1 core ✅ M2 ✅ M3 ✅ M4 ✅ M5 ✅ (2026-12-31).** Five packages,
-> ≈9,000 lines of Blood, **52 live tests green on the GTX 1060**, `blood check` clean, `blood lint`
+> **Status: M0 ✅ M1 core ✅ M2 ✅ M3 ✅ M4 ✅ M5 ✅ M6 ✅ (2026-12-31).** Six packages,
+> ≈9,500 lines of Blood, **57 live tests green on the GTX 1060**, `blood check` clean, `blood lint`
 > 0 findings:
 > - `cuda/` — driver loader, generated `@indirect` symbol table (131 symbols / 155 ops), error/`CuResult` mapping, device,
 >   context + primary context (+ legacy `cuCtxCreate_v2`), module, function launch (`KernelParams`
@@ -23,12 +23,14 @@ Toolkit required to build**.
 >   pointer mode), pure `BlasDatatype` trait, generic `gemm<T>`, `gemm_strided_batched<T>`,
 >   `dot<T>`, `axpy<T>`, `nrm2<T>`, `iamax<T>` (1-based), `scal<T>` — 64×64 f32 gemm vs a CPU
 >   reference on the GTX 1060;
+> - `cuda.fft/` — cuFFT 11.4.1 over `cufft64_11.dll`: `FftLib`, `FftPlan` (`plan_1d`, `exec`
+>   C2C/Z2Z/R2C/C2R, `set_stream`, `destroy`) — 1-D FFTs match a naive DFT (`fft_tests.blood`);
 > - `cuda.ptx/` — pure-Blood PTX lexer + keyword tables (port of rust-cuda's `ptx` crate);
 > - `cuda.nvrtc/` — NVRTC 12.9 wrapper: compile CUDA C to PTX/cubin at run time and launch it
 >   through `cuda` (`vadd` kernel end-to-end on the GTX 1060).
 >
-> Next: M6 `cuda.fft` (optional) or M7 `cuda.cudnn` (Pascal gap recorded) → …. See
-> [docs/milestones.md](docs/milestones.md) (as-built notes for M1, M3, M2, M4 and M5) and
+> Next: M7 `cuda.cudnn` (cuDNN 9.x — Pascal gap recorded: CC 7.5+) → `cuda.nvvm` / `cuda.optix`.
+> See [docs/milestones.md](docs/milestones.md) (as-built notes for M1, M3, M2, M4, M5 and M6) and
 > [docs/api-surface.md](docs/api-surface.md).
 
 ## What this is (and is not)
@@ -87,7 +89,7 @@ wrappers. It means:
 | `cuda.nvrtc` | NVRTC wrapper (`nvrtc64_120_0.dll`) — runtime compilation of CUDA C (replaces device-side Rust kernels) | *(new, no upstream)* |
 | `cuda.nvvm` | libNVVM wrapper (`nvvm64_40_0.dll`) | `nvvm` |
 | `cuda.optix` | OptiX 7.x/8.x host-side bindings (`nvoptix_7_host.dll`) | `optix-sys` + `optix` |
-| `cuda.fft` | cuFFT wrapper (`cufft64_11.dll`) *(optional extra; rust-cuda has none)* | *(new)* |
+| `cuda.fft` | cuFFT wrapper (`cufft64_11.dll`): `FftLib`/`FftPlan`, 1-D `plan_1d`, `exec` (C2C/Z2Z/R2C/C2R), `set_stream` — 1-D FFTs match a naive DFT | *(new)* |
 | ~~`cuda.nvptx`~~ | **deferred** — nvPTXCompiler is a static lib on Windows (no DLL); `ptxas` 12.9 covers PTX → cubin | `ptx_compiler` |
 
 The M1 milestone is a **single `cuda` package**; the other members are added when their milestone

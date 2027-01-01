@@ -1,0 +1,82 @@
+/// cuFFT 1-D plans over `cufft64_11.dll`: `FftLib.plan_1d`, `FftPlan.exec` (dispatches on the
+/// plan's `cufftType`), `FftPlan.set_stream`, `FftPlan.destroy`, `FftLib.version`.
+///
+/// Buffers are `cuda.memory.DevicePtr`; complex data is interleaved `(re, im)` pairs
+/// (`cufftComplex` = `float2`, `cufftDoubleComplex` = `double2`), so an `f32` buffer of `2n`
+/// elements holds `n` complex numbers.
+namespace cuda.fft;
+
+/// `cufftResult` → `FftError.Status`.
+priv fn check(rc: i32) fails { FftError } {
+    if rc != 0i32 { fail .Status { code: rc.to_u32() } }
+}
+
+/// Owned `cufftHandle` created by `cufftPlan1d` (`cufftDestroy` frees it). Linear.
+pub linear struct FftPlan {
+    priv handle: u64
+    priv kind: i32
+    priv size: u64
+    priv batch: u64
+}
+
+/// `cufftType` the plan was created with (`CUFFT_C2C`, `CUFFT_Z2Z`, `CUFFT_R2C`, `CUFFT_C2R`).
+pub fn FftPlan.kind(p: FftPlan) -> i32 { p.kind }
+
+/// Transform length `nx` the plan was created with.
+pub fn FftPlan.size(p: FftPlan) -> u64 { p.size }
+
+/// Batch count the plan was created with.
+pub fn FftPlan.batch(p: FftPlan) -> u64 { p.batch }
+
+/// `cufftPlan1d(&plan, nx, type, batch)` — a 1-D transform of `size` elements, `batch` of them.
+/// `kind` is one of `CUFFT_C2C` (0x29), `CUFFT_Z2Z` (0x69), `CUFFT_R2C` (0x2a), `CUFFT_C2R` (0x2c).
+pub fn FftLib.plan_1d(l: FftLib, size: u64, kind: i32, batch: u64) -> FftPlan
+    needs { FftCall } fails { FftError } {
+    let h: u64 = 0u64
+    check(FftCall.cufftPlan1d(l.syms.cufftPlan1d, mut h, size.to_i32(), kind, batch.to_i32()))?
+    if h == 0u64 { fail .NullHandle }
+    FftPlan { handle: h, kind, size, batch }
+}
+
+/// `cufftDestroy`. Consumes the plan.
+pub fn FftPlan.destroy(l: FftLib, move p: FftPlan) needs { FftCall } fails { FftError } {
+    let FftPlan { handle, kind, size, batch } = move p
+    let _ = kind
+    let _ = size
+    let _ = batch
+    check(FftCall.cufftDestroy(l.syms.cufftDestroy, handle))?
+}
+
+/// `cufftSetStream` — binds the plan to a stream (`cuda.stream.Stream.ref(s)`;
+/// `StreamRef.none()` = the default stream).
+pub fn FftPlan.set_stream(l: FftLib, p: FftPlan, stream: cuda.stream.StreamRef)
+    needs { FftCall } fails { FftError } {
+    check(FftCall.cufftSetStream(l.syms.cufftSetStream, p.handle, cuda.stream.StreamRef.raw(stream)))?
+}
+
+/// `exec` — runs the plan in `direction` (`CUFFT_FORWARD` = −1, `CUFFT_INVERSE` = 1; ignored by
+/// R2C / C2R) from `input` to `output`. Dispatches on the plan's `cufftType`:
+/// C2C → `cufftExecC2C` (`f32` interleaved pairs), Z2Z → `cufftExecZ2Z` (`f64` pairs),
+/// R2C → `cufftExecR2C` (real in, `n/2+1` complex out), C2R → `cufftExecC2R`.
+/// cuFFT does not normalise: an inverse after a forward returns `n·x`.
+pub fn FftPlan.exec(l: FftLib, p: FftPlan, input: cuda.memory.DevicePtr,
+    output: cuda.memory.DevicePtr, direction: i32) needs { FftCall } fails { FftError } {
+    if p.kind == CUFFT_C2C {
+        check(FftCall.cufftExecC2C(l.syms.cufftExecC2C, p.handle, input.raw(), output.raw(), direction))?
+    } else if p.kind == CUFFT_Z2Z {
+        check(FftCall.cufftExecZ2Z(l.syms.cufftExecZ2Z, p.handle, input.raw(), output.raw(), direction))?
+    } else if p.kind == CUFFT_R2C {
+        check(FftCall.cufftExecR2C(l.syms.cufftExecR2C, p.handle, input.raw(), output.raw()))?
+    } else if p.kind == CUFFT_C2R {
+        check(FftCall.cufftExecC2R(l.syms.cufftExecC2R, p.handle, input.raw(), output.raw()))?
+    } else {
+        fail .Status { code: CUFFT_INVALID_TYPE.to_u32() }
+    }
+}
+
+/// `cufftGetVersion` — the cuFFT library version (11.4.1 reports `11401`? see docs/environment.md).
+pub fn FftLib.version(l: FftLib) -> i32 needs { FftCall } fails { FftError } {
+    let v: i32 = 0i32
+    check(FftCall.cufftGetVersion(l.syms.cufftGetVersion, mut v))?
+    v
+}

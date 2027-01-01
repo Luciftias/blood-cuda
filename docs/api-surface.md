@@ -506,6 +506,35 @@ pub fn scal<T>(l, c, n: u64, alpha: T, x: DevicePtr, incx: i32)
 - Device pointers are `cuda.memory.DevicePtr` (a `RuntimeBuffer.raw` `u64` converts with
   `DevicePtr.from_raw`); `set_stream` takes a `cuda.stream.StreamRef`.
 
+## `cuda.fft` — cuFFT 11.4.1 (M6, optional)
+
+`cufft64_11.dll` (from `nvidia-cufft-cu12` 11.4.1.4, 287 MB, 59 exports) — `FftLib` linear loader
++ `FftPlan` (`cufftHandle`) with 8 exports (`cuda.fft` namespace: `sys.blood`, `fft.blood`):
+
+```blood
+pub enum FftError { LibUnavailable | MissingSymbol { name } | NullHandle | Status { code: u32 } }
+pub const CUFFT_C2C = 0x29, CUFFT_R2C = 0x2a, CUFFT_C2R = 0x2c, CUFFT_Z2Z = 0x69, CUFFT_D2Z = 0x6a, CUFFT_Z2D = 0x6c
+pub const CUFFT_FORWARD = -1, CUFFT_INVERSE = 1
+pub const CUFFT_SUCCESS = 0, CUFFT_INVALID_PLAN = 1, CUFFT_INVALID_TYPE = 3, CUFFT_INVALID_SIZE = 8, … (cufftResult)
+
+linear FftLib   // open() / open_path(dll: CStr) / close(move l)
+FftLib.version(l) -> i32                      // cufftGetVersion (11.4.1 -> 11401)
+FftLib.plan_1d(l, size: u64, kind: i32, batch: u64) -> FftPlan     // cufftPlan1d
+
+linear FftPlan  // kind(p) -> i32, size(p) -> u64, batch(p) -> u64
+FftPlan.exec(l, p, input: DevicePtr, output: DevicePtr, direction: i32)   // dispatches on p.kind:
+                // C2C -> cufftExecC2C, Z2Z -> cufftExecZ2Z, R2C -> cufftExecR2C, C2R -> cufftExecC2R
+FftPlan.set_stream(l, p, stream: cuda.stream.StreamRef)   // cufftSetStream
+FftPlan.destroy(l, move p)                                 // cufftDestroy
+```
+
+- Buffers are `cuda.memory.DevicePtr`; complex data is interleaved `(re, im)` pairs (`2n`
+  `f32`/`f64` elements for n complex points), R2C writes `n/2 + 1` complex bins. cuFFT does not
+  normalise: an inverse after a forward returns `n·x`.
+- Only 1-D plans (`cufftPlan1d`, `batch` parameters supported via the argument) are wrapped;
+  `cufftPlanMany`, `cufftXt*` and single-precision `f32`-real `R2C` are out of M6 scope except
+  as listed above.
+
 ## Other packages (brief)
 
 | Package | Public surface |
@@ -516,4 +545,3 @@ pub fn scal<T>(l, c, n: u64, alpha: T, x: DevicePtr, incx: i32)
 | `cuda.nvvm` | `NvvmLib` handle over `nvvm64_40_0.dll`; `nvvm_version()`, `ir_version()`, `Program.new()`, `.add_module(ir)`, `.add_ptx(ptx)`, `.compile(opts) -> Compiled`, `NvvmError` |
 | `cuda.nvptx` | **deferred** — nvPTXCompiler ships as a static `.lib` only on Windows (no DLL); cannot be runtime-loaded. Needs a Toolkit link exception if ever wanted (`docs/decisions/0007`) |
 | `cuda.optix` | `OptixLib` over `nvoptix_7_host.dll` (OptiX 7.x/8.x host API); `OptixDeviceContext`, pipeline, SBT, launch. Pascal status: OptiX 7.1/8.1 documents Maxwell+ (sm_50+), OptiX 9.1 officially Turing+; RT-core features unavailable on GTX 1060 |
-| `cuda.fft` *(optional)* | `FftLib` over `cufft64_11.dll` (cu12 line); `FftPlan.create(kind, size)`, `exec`, `set_stream`, `destroy` |

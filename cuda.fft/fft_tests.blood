@@ -1,0 +1,286 @@
+/// M6 live tests: cuFFT 12.9 (`cufft64_11.dll`, CUDA 12 line) on the GTX 1060.
+/// Exit criterion covered here: a 1-D complex FFT matches a naive DFT (`C2C` f32, `Z2Z` f64),
+/// inverse round-trips scale by n, `R2C`/`C2R` produce/consume the n/2+1 packed spectrum, and
+/// `FftPlan.set_stream` runs a transform on a driver `Stream`.
+namespace cuda.fft;
+
+/// `FftLib.open()` (PATH search), falling back to the CUDA 12.9 cuFFT wheel extraction folder on
+/// this machine (`%USERPROFILE%\cuda-libs\cufft-12.9\`).
+priv fn open_fft() -> FftLib needs { WinKernel } fails { FftError } {
+    FftLib.open() catch { _ => {
+        FftLib.open_path(c"C:\cuda-libs\\cufft-12.9\\cufft64_11.dll")?
+    } }
+}
+
+/// Naive DFT of `n` interleaved complex `f64` values: `X[m] = sum_k x[k]·e^{sign·2πikm/n}` with
+/// `sign = −1` forward (`inverse = false`) and `+1` inverse.
+priv fn naive_dft(x: [f64], n: u64, inverse: bool) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity(2u64 * n)
+    let two_pi: f64 = 6.283185307179586f64
+    for m in 0..n {
+        let re: f64 = 0.0f64
+        let im: f64 = 0.0f64
+        for k in 0..n {
+            let ang: f64 = two_pi * (k.to_f64() * m.to_f64() / n.to_f64())
+            let c: f64 = std.f64.cos(ang)
+            let s: f64 = if inverse { std.f64.sin(ang) } else { std.f64.sin(-ang) }
+            let xr: f64 = x[k * 2u64]
+            let xi: f64 = x[k * 2u64 + 1u64]
+            re += xr * c - xi * s
+            im += xr * s + xi * c
+        }
+        out.push(re)
+        out.push(im)
+    }
+    out
+}
+
+priv fn abs_f64(x: f64) -> f64 {
+    if x < 0.0f64 { -x } else { x }
+}
+
+test "M6: cufft64_11 loads, version, plan1d metadata and an invalid plan type is rejected" {
+    provide { std.Unsafe, cuda.fft.WinKernel, cuda.fft.FftCall } {
+        let l = open_fft() catch { e => { let _ = dbg("SKIP cufft: ${e}"); return } }
+        defer FftLib.close(move l)
+
+        let v = FftLib.version(l)?
+        assert v > 0i32
+
+        let p = FftLib.plan_1d(l, 16u64, CUFFT_C2C, 1u64)?
+        assert FftPlan.kind(p) == CUFFT_C2C
+        assert FftPlan.size(p) == 16u64
+        assert FftPlan.batch(p) == 1u64
+        FftPlan.destroy(l, move p)?
+
+        // an unknown cufftType is refused at plan time
+        let bad: Result<FftPlan, FftError> = try FftLib.plan_1d(l, 16u64, 99i32, 1u64)
+        match bad {
+            .Ok(ok) => {
+                FftPlan.destroy(l, move ok)?
+                assert false
+            },
+            .Err(e) => match e {
+                .Status { code } => assert code == CUFFT_INVALID_TYPE.to_u32(),
+                _ => assert false,
+            },
+        }
+    }
+}
+
+test "M6: 1-D C2C f32 forward matches a naive DFT and inverse round-trips (n·x)" {
+    provide { std.Unsafe, cuda.fft.WinKernel, cuda.fft.FftCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let l = open_fft() catch { e => { let _ = dbg("SKIP cufft: ${e}"); return } }
+        defer FftLib.close(move l)
+
+        let d = cuda.sys.Driver.open() catch { e => { let _ = dbg("SKIP cuda: ${e}"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let n: u64 = 16u64
+        let nn: u64 = 2u64 * n
+        let xf: Vec<f32> = Vec.with_capacity(nn)
+        let xd: Vec<f64> = Vec.with_capacity(nn)
+        for k in 0..n {
+            let xr: f32 = ((k * 3u64) % 7u64).to_f32() - 3.0f32
+            let xi: f32 = ((k * 5u64) % 5u64).to_f32() - 2.0f32
+            xf.push(xr)
+            xf.push(xi)
+            xd.push(xr.to_f64())
+            xd.push(xi.to_f64())
+        }
+
+        let din = cuda.memory.DeviceBuffer.zeroed<f32>(d, nn)?
+        defer cuda.memory.DeviceBuffer.free(d, move din)?
+        let dout = cuda.memory.DeviceBuffer.zeroed<f32>(d, nn)?
+        defer cuda.memory.DeviceBuffer.free(d, move dout)?
+        cuda.memory.copy_htod_f32(d, din.ptr(), xf.view_of())?
+
+        let p = FftLib.plan_1d(l, n, CUFFT_C2C, 1u64)?
+        defer FftPlan.destroy(l, move p)?
+
+        FftPlan.exec(l, p, din.ptr(), dout.ptr(), CUFFT_FORWARD)?
+        cuda.context.Context.synchronize(d)?
+
+        let got: Vec<f32> = Vec.filled(nn, 0.0f32)
+        cuda.memory.copy_dtoh_f32(d, dout.ptr(), mut got.items.slice_mut(0u64, nn))?
+        let want: Vec<f64> = naive_dft(xd.view_of(), n, false)
+        for i in 0..nn {
+            assert abs_f64(got[i].to_f64() - want[i]) <= 1e-3f64
+        }
+
+        // inverse of the spectrum returns n·x
+        FftPlan.exec(l, p, dout.ptr(), din.ptr(), CUFFT_INVERSE)?
+        cuda.context.Context.synchronize(d)?
+        let back: Vec<f32> = Vec.filled(nn, 0.0f32)
+        cuda.memory.copy_dtoh_f32(d, din.ptr(), mut back.items.slice_mut(0u64, nn))?
+        for i in 0..nn {
+            assert abs_f64(back[i].to_f64() - xd[i] * n.to_f64()) <= 5e-2f64
+        }
+    }
+}
+
+test "M6: 1-D Z2Z f64 forward matches a naive DFT" {
+    provide { std.Unsafe, cuda.fft.WinKernel, cuda.fft.FftCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let l = open_fft() catch { e => { let _ = dbg("SKIP cufft: ${e}"); return } }
+        defer FftLib.close(move l)
+
+        let d = cuda.sys.Driver.open() catch { e => { let _ = dbg("SKIP cuda: ${e}"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let n: u64 = 8u64
+        let nn: u64 = 2u64 * n
+        let xd: Vec<f64> = Vec.with_capacity(nn)
+        for k in 0..n {
+            xd.push((k % 4u64).to_f64() - 1.5f64)
+            xd.push(((k * 2u64) % 3u64).to_f64() - 1.0f64)
+        }
+
+        let din = cuda.memory.DeviceBuffer.zeroed<f64>(d, nn)?
+        defer cuda.memory.DeviceBuffer.free(d, move din)?
+        let dout = cuda.memory.DeviceBuffer.zeroed<f64>(d, nn)?
+        defer cuda.memory.DeviceBuffer.free(d, move dout)?
+        cuda.memory.copy_htod_f64(d, din.ptr(), xd.view_of())?
+
+        let p = FftLib.plan_1d(l, n, CUFFT_Z2Z, 1u64)?
+        defer FftPlan.destroy(l, move p)?
+
+        FftPlan.exec(l, p, din.ptr(), dout.ptr(), CUFFT_FORWARD)?
+        cuda.context.Context.synchronize(d)?
+
+        let got: Vec<f64> = Vec.filled(nn, 0.0f64)
+        cuda.memory.copy_dtoh_f64(d, dout.ptr(), mut got.items.slice_mut(0u64, nn))?
+        let want: Vec<f64> = naive_dft(xd.view_of(), n, false)
+        for i in 0..nn {
+            assert abs_f64(got[i] - want[i]) <= 1e-9f64
+        }
+
+        // inverse round-trip: n·x
+        FftPlan.exec(l, p, dout.ptr(), din.ptr(), CUFFT_INVERSE)?
+        cuda.context.Context.synchronize(d)?
+        cuda.memory.copy_dtoh_f64(d, din.ptr(), mut got.items.slice_mut(0u64, nn))?
+        for i in 0..nn {
+            assert abs_f64(got[i] - xd[i] * n.to_f64()) <= 1e-8f64
+        }
+    }
+}
+
+test "M6: R2C / C2R f32 — n real inputs give n/2+1 complex bins and come back scaled by n" {
+    provide { std.Unsafe, cuda.fft.WinKernel, cuda.fft.FftCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let l = open_fft() catch { e => { let _ = dbg("SKIP cufft: ${e}"); return } }
+        defer FftLib.close(move l)
+
+        let d = cuda.sys.Driver.open() catch { e => { let _ = dbg("SKIP cuda: ${e}"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let n: u64 = 8u64
+        let bins: u64 = n / 2u64 + 1u64
+        let xr: Vec<f32> = Vec.with_capacity(n)
+        let xd: Vec<f64> = Vec.with_capacity(2u64 * n)
+        for k in 0..n {
+            let v: f32 = ((k * 5u64) % 4u64).to_f32() + 0.5f32
+            xr.push(v)
+            xd.push(v.to_f64())
+            xd.push(0.0f64)
+        }
+
+        let dr = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+        defer cuda.memory.DeviceBuffer.free(d, move dr)?
+        let dc = cuda.memory.DeviceBuffer.zeroed<f32>(d, 2u64 * bins)?
+        defer cuda.memory.DeviceBuffer.free(d, move dc)?
+        let dr2 = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+        defer cuda.memory.DeviceBuffer.free(d, move dr2)?
+        cuda.memory.copy_htod_f32(d, dr.ptr(), xr.view_of())?
+
+        let p = FftLib.plan_1d(l, n, CUFFT_R2C, 1u64)?
+        defer FftPlan.destroy(l, move p)?
+        FftPlan.exec(l, p, dr.ptr(), dc.ptr(), CUFFT_FORWARD)?
+        cuda.context.Context.synchronize(d)?
+
+        let got: Vec<f32> = Vec.filled(2u64 * bins, 0.0f32)
+        cuda.memory.copy_dtoh_f32(d, dc.ptr(), mut got.items.slice_mut(0u64, 2u64 * bins))?
+        let want: Vec<f64> = naive_dft(xd.view_of(), n, false)
+        for m in 0..bins {
+            assert abs_f64(got[2u64 * m].to_f64() - want[2u64 * m]) <= 1e-3f64
+            assert abs_f64(got[2u64 * m + 1u64].to_f64() - want[2u64 * m + 1u64]) <= 1e-3f64
+        }
+
+        // C2R of the packed spectrum gives n·x
+        let pr = FftLib.plan_1d(l, n, CUFFT_C2R, 1u64)?
+        defer FftPlan.destroy(l, move pr)?
+        FftPlan.exec(l, pr, dc.ptr(), dr2.ptr(), CUFFT_FORWARD)?
+        cuda.context.Context.synchronize(d)?
+        let back: Vec<f32> = Vec.filled(n, 0.0f32)
+        cuda.memory.copy_dtoh_f32(d, dr2.ptr(), mut back.items.slice_mut(0u64, n))?
+        for k in 0..n {
+            assert abs_f64(back[k].to_f64() - xr[k].to_f64() * n.to_f64()) <= 1e-2f64
+        }
+    }
+}
+
+test "M6: FftPlan.set_stream runs the transform on a driver Stream" {
+    provide { std.Unsafe, cuda.fft.WinKernel, cuda.fft.FftCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let l = open_fft() catch { e => { let _ = dbg("SKIP cufft: ${e}"); return } }
+        defer FftLib.close(move l)
+
+        let d = cuda.sys.Driver.open() catch { e => { let _ = dbg("SKIP cuda: ${e}"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let s = cuda.stream.Stream.create(d, cuda.stream.StreamFlags.default())?
+        defer cuda.stream.Stream.close(d, move s)?
+
+        let n: u64 = 8u64
+        let nn: u64 = 2u64 * n
+        let xd: Vec<f64> = Vec.with_capacity(nn)
+        for k in 0..n {
+            xd.push((k % 3u64).to_f64())
+            xd.push(((k * 3u64) % 2u64).to_f64())
+        }
+
+        let din = cuda.memory.DeviceBuffer.zeroed<f64>(d, nn)?
+        defer cuda.memory.DeviceBuffer.free(d, move din)?
+        let dout = cuda.memory.DeviceBuffer.zeroed<f64>(d, nn)?
+        defer cuda.memory.DeviceBuffer.free(d, move dout)?
+        cuda.memory.copy_htod_f64(d, din.ptr(), xd.view_of())?
+
+        let p = FftLib.plan_1d(l, n, CUFFT_Z2Z, 1u64)?
+        defer FftPlan.destroy(l, move p)?
+        FftPlan.set_stream(l, p, cuda.stream.Stream.ref(s))?
+        FftPlan.exec(l, p, din.ptr(), dout.ptr(), CUFFT_FORWARD)?
+        // the transform is on the driver stream: synchronising the stream makes the result visible
+        cuda.stream.Stream.synchronize(d, s)?
+
+        let got: Vec<f64> = Vec.filled(nn, 0.0f64)
+        cuda.memory.copy_dtoh_f64(d, dout.ptr(), mut got.items.slice_mut(0u64, nn))?
+        let want: Vec<f64> = naive_dft(xd.view_of(), n, false)
+        for i in 0..nn {
+            assert abs_f64(got[i] - want[i]) <= 1e-9f64
+        }
+
+        // back to the default stream
+        FftPlan.set_stream(l, p, cuda.stream.StreamRef.none())?
+    }
+}

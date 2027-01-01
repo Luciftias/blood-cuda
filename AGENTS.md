@@ -6,11 +6,12 @@ Repo guide for anyone (human or agent) making changes here. Read the docs before
 
 Blood-language rewrite of the rust-cuda ecosystem: a user-mode CUDA driver API wrapper (`cuda`)
 plus runtime, cuBLAS, cuDNN, PTX/NVRTC/NVVM/nvPTXCompiler and OptiX host bindings. **M0 ✅ M1 core
-✅ M2 ✅ M3 ✅ M4 ✅ M5 ✅ (2026-12-31): `cuda` + `cuda.runtime` + `cuda.blas` + `cuda.ptx` +
-`cuda.nvrtc` — 5 packages, ≈9,000 lines, 52 live tests green on the GTX 1060 (cuda 23, cuda.ptx 15,
-cuda.nvrtc 4, cuda.runtime 4, cuda.blas 6), `blood check` clean, `blood lint` 0 findings. Next:
-M6 `cuda.fft` or M7 `cuda.cudnn`.** Current plan:
-`docs/milestones.md`; as-built deltas: `docs/milestones.md` § M1/M3/M2/M4/M5 as-built notes.
+✅ M2 ✅ M3 ✅ M4 ✅ M5 ✅ M6 ✅ (2026-12-31): `cuda` + `cuda.runtime` + `cuda.blas` + `cuda.fft` +
+`cuda.ptx` + `cuda.nvrtc` — 6 packages, ≈9,500 lines, 57 live tests green on the GTX 1060 (cuda 23,
+cuda.ptx 15, cuda.nvrtc 4, cuda.runtime 4, cuda.blas 6, cuda.fft 5), `blood check` clean,
+`blood lint` 0 findings. Next: M7 `cuda.cudnn` (Pascal gap recorded) → `cuda.nvvm` /
+`cuda.optix`.** Current plan:
+`docs/milestones.md`; as-built deltas: `docs/milestones.md` § M1/M3/M2/M4/M5/M6 as-built notes.
 
 ## Read first
 

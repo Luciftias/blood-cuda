@@ -153,6 +153,13 @@ beta 0, C zeroed) → 7.0 on the diagonal, 6.0 elsewhere, as computed; `cublasSd
 names are absent); every other symbol used above is `_v2`. 6 live tests in
 `cuda.blas/blas_tests.blood`.
 
+M6 probe (2026-12-31, `cufft64_11.dll` from the `nvidia-cufft-cu12` 11.4.1.4 wheel, 190.8 MiB,
+extracted to `%USERPROFILE%\cuda-libs\cufft-12.9\` with `cufftw64_11.dll`):
+`cufft64_11.dll` = 287,136,768 B, 59 exports; `cufftGetVersion` → **11401** (11.4.1);
+`cufftPlan1d(&plan, 16, CUFFT_C2C, 1)` → 0, `cufftDestroy` → 0; type 99 →
+**3** (`CUFFT_INVALID_TYPE`), `nx = 0` → **8** (`CUFFT_INVALID_SIZE`), `cufftExecC2C` with a
+NULL plan → **1** (`CUFFT_INVALID_PLAN`). 5 live tests in `cuda.fft/fft_tests.blood`.
+
 ## 3. Toolchain bootstrap (M0) — done 2026-12-31
 
 **Done.** LLVM 23.1.7 was extracted from the official `clang+llvm-23.1.7-x86_64-pc-windows-msvc.tar.zst`

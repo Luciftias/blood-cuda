@@ -1,0 +1,19 @@
+/// `cuda.fft`: cuFFT (CUDA 12.9, `nvidia-cufft-cu12` 11.4.1.4) in Blood — `cufft64_11.dll` loaded
+/// at run time. 1-D plans (`cufftPlan1d`) with C2C / Z2Z / R2C / C2R execution, stream binding.
+///
+/// Trust boundary: loading `cufft64_11.dll` runs trusted native code with the host process
+/// privileges. Device pointers are `cuda.memory.DevicePtr`; the caller keeps them valid.
+Package {
+    name: "cuda.fft"
+    caps: []
+    test_caps: [.Stdio]
+    deps: [Dep { name: "cuda", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: [
+            "@indirect",
+            "LoadLibraryExA",
+            "GetProcAddress",
+            "FreeLibrary",
+        ]
+    }
+}

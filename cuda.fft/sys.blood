@@ -1,0 +1,139 @@
+/// Loader, `FftLib` handle and the `@indirect` cuFFT symbol table (prototypes from
+/// `reference/cuda-12/include/cufft.h`, CUDA 12.9 / `cufft64_11.dll`).
+namespace cuda.fft;
+
+/// Errors from the cuFFT layer: loader boundary errors plus `cufftResult` codes.
+@derive(Eq, Show)
+pub enum FftError {
+    LibUnavailable
+    MissingSymbol { name: str }
+    NullHandle
+    Status { code: u32 }
+}
+
+/// kernel32 loader calls (exact names in `package.blood` `ffi.symbols`).
+pub extern service WinKernel {
+    pub fn load_library_ex_a(name: std.ffi.CStr, reserved: u64, flags: u32) -> u64 = "LoadLibraryExA";
+    pub fn get_proc_address(hmod: u64, name: std.ffi.CStr) -> u64 = "GetProcAddress";
+    pub fn free_library(hmod: u64) -> i32 = "FreeLibrary";
+}
+
+/// `LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`.
+pub const LOAD_SEARCH_DEFAULT_DIRS: u32 = 0x1000u32;
+/// `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS`.
+pub const LOAD_SEARCH_DLL_DIR: u32 = 0x1100u32;
+
+// ---- cufftResult (cufft.h) ----
+pub const CUFFT_SUCCESS: i32 = 0i32;
+pub const CUFFT_INVALID_PLAN: i32 = 1i32;
+pub const CUFFT_ALLOC_FAILED: i32 = 2i32;
+pub const CUFFT_INVALID_TYPE: i32 = 3i32;
+pub const CUFFT_INVALID_VALUE: i32 = 4i32;
+pub const CUFFT_INTERNAL_ERROR: i32 = 5i32;
+pub const CUFFT_EXEC_FAILED: i32 = 6i32;
+pub const CUFFT_SETUP_FAILED: i32 = 7i32;
+pub const CUFFT_INVALID_SIZE: i32 = 8i32;
+pub const CUFFT_UNALIGNED_DATA: i32 = 9i32;
+pub const CUFFT_INCOMPLETE_PARAMETER_LIST: i32 = 10i32;
+pub const CUFFT_INVALID_DEVICE: i32 = 11i32;
+pub const CUFFT_PARSE_ERROR: i32 = 12i32;
+pub const CUFFT_NO_WORKSPACE: i32 = 13i32;
+pub const CUFFT_NOT_IMPLEMENTED: i32 = 14i32;
+pub const CUFFT_LICENSE_ERROR: i32 = 15i32;
+pub const CUFFT_NOT_SUPPORTED: i32 = 16i32;
+
+// ---- cufftType (cufft.h) ----
+pub const CUFFT_R2C: i32 = 0x2ai32;
+pub const CUFFT_C2R: i32 = 0x2ci32;
+pub const CUFFT_C2C: i32 = 0x29i32;
+pub const CUFFT_D2Z: i32 = 0x6ai32;
+pub const CUFFT_Z2D: i32 = 0x6ci32;
+pub const CUFFT_Z2Z: i32 = 0x69i32;
+
+// ---- cufftDirection ----
+pub const CUFFT_FORWARD: i32 = -1i32;
+pub const CUFFT_INVERSE: i32 = 1i32;
+
+/// Capability authorizing indirect calls into cuFFT (sealed to this namespace).
+pub shareable extern service FftCall {
+    @indirect priv fn cufftPlan1d(fp: u64, mut plan: u64, nx: i32, kind: i32, batch: i32) -> i32;
+    @indirect priv fn cufftDestroy(fp: u64, plan: u64) -> i32;
+    @indirect priv fn cufftSetStream(fp: u64, plan: u64, stream: u64) -> i32;
+    @indirect priv fn cufftGetVersion(fp: u64, mut version: i32) -> i32;
+    @indirect priv fn cufftExecC2C(fp: u64, plan: u64, idata: u64, odata: u64, direction: i32) -> i32;
+    @indirect priv fn cufftExecZ2Z(fp: u64, plan: u64, idata: u64, odata: u64, direction: i32) -> i32;
+    @indirect priv fn cufftExecR2C(fp: u64, plan: u64, idata: u64, odata: u64) -> i32;
+    @indirect priv fn cufftExecC2R(fp: u64, plan: u64, idata: u64, odata: u64) -> i32;
+}
+
+/// Resolved cuFFT exports (8 × u64 = 64 bytes: `Copy`).
+@derive(Copy)
+pub struct FftSymbols {
+    priv cufftPlan1d: u64
+    priv cufftDestroy: u64
+    priv cufftSetStream: u64
+    priv cufftGetVersion: u64
+    priv cufftExecC2C: u64
+    priv cufftExecZ2Z: u64
+    priv cufftExecR2C: u64
+    priv cufftExecC2R: u64
+}
+
+/// Handle to the loaded `cufft64_11.dll` plus its symbol table. Linear: `FftLib.close(move l)`.
+pub linear struct FftLib {
+    priv hmod: u64
+    priv syms: FftSymbols
+}
+
+priv fn require_sym(hmod: u64, c_name: std.ffi.CStr, name: str) -> u64 needs { WinKernel } fails { FftError } {
+    let fp = WinKernel.get_proc_address(hmod, c_name)
+    if fp == 0u64 {
+        let _ = WinKernel.free_library(hmod)
+        fail .MissingSymbol { name: name.clone() }
+    }
+    fp
+}
+
+priv fn resolve_symbols(hmod: u64) -> FftSymbols needs { WinKernel } fails { FftError } {
+    FftSymbols {
+        cufftPlan1d: require_sym(hmod, c"cufftPlan1d", "cufftPlan1d")?
+        cufftDestroy: require_sym(hmod, c"cufftDestroy", "cufftDestroy")?
+        cufftSetStream: require_sym(hmod, c"cufftSetStream", "cufftSetStream")?
+        cufftGetVersion: require_sym(hmod, c"cufftGetVersion", "cufftGetVersion")?
+        cufftExecC2C: require_sym(hmod, c"cufftExecC2C", "cufftExecC2C")?
+        cufftExecZ2Z: require_sym(hmod, c"cufftExecZ2Z", "cufftExecZ2Z")?
+        cufftExecR2C: require_sym(hmod, c"cufftExecR2C", "cufftExecR2C")?
+        cufftExecC2R: require_sym(hmod, c"cufftExecC2R", "cufftExecC2R")?
+    }
+}
+
+/// Loads `cufft64_11.dll` from the default search path; usually the DLL sits in the CUDA 12.9
+/// wheel folder — use `open_path` for that.
+pub fn FftLib.open() -> FftLib needs { WinKernel } fails { FftError } {
+    FftLib.open_named(c"cufft64_11.dll", LOAD_SEARCH_DEFAULT_DIRS)?
+}
+
+/// Loads `cufft64_11.dll` from an explicit absolute path.
+pub fn FftLib.open_path(dll: std.ffi.CStr) -> FftLib needs { WinKernel } fails { FftError } {
+    let hmod = WinKernel.load_library_ex_a(dll, 0u64, LOAD_SEARCH_DLL_DIR)
+    if hmod == 0u64 { fail .LibUnavailable }
+    let syms = resolve_symbols(hmod) catch { e => {
+        let _ = WinKernel.free_library(hmod)
+        fail e
+    } }
+    FftLib { hmod, syms }
+}
+
+priv fn FftLib.open_named(name: std.ffi.CStr, flags: u32) -> FftLib needs { WinKernel } fails { FftError } {
+    let hmod = WinKernel.load_library_ex_a(name, 0u64, flags)
+    if hmod == 0u64 { fail .LibUnavailable }
+    let syms = resolve_symbols(hmod)?
+    FftLib { hmod, syms }
+}
+
+/// `FreeLibrary`. Consumes the handle.
+pub fn FftLib.close(move l: FftLib) needs { WinKernel } {
+    let FftLib { hmod, syms } = move l
+    let _ = syms
+    let _ = WinKernel.free_library(hmod)
+}
