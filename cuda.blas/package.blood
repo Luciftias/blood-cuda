@@ -8,7 +8,7 @@
 Package {
     name: "cuda.blas"
     caps: []
-    test_caps: [.Stdio]
+    test_caps: [.Stdio, .Env]
     deps: [Dep { name: "cuda", allow_ffi: true }]
     ffi: Ffi {
         symbols: [

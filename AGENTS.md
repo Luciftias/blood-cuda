@@ -24,8 +24,7 @@ findings. Next: M7 `cuda.cudnn` (Pascal gap recorded) → M9 `cuda.optix`.** Cur
    package split, error model
 
 Blood itself: `docs/guide/ffi.md`, `skills/blood/SKILL.md`, `docs/guide/packages.md`,
-`docs/guide/ownership.md` from the Blood repo (`blood-dev.zip`,
-v0.0.28). Use `blood map` / `blood show` / `blood guide <topic>` on the live toolchain once
+`docs/guide/ownership.md` from the Blood repository (`v0.0.28`). Use `blood map` / `blood show` / `blood guide <topic>` on the live toolchain once
 installed — no copied inventories.
 
 ## Invariants
@@ -80,8 +79,7 @@ installed — no copied inventories.
   on the user PATH — Blood's doctor probes that Scoop path). VS 18 BuildTools MSVC 14.51.36231 +
   Windows SDK 10.0.26100 are present. `blood test` runs Tier 1 live tests on this machine.
   Put both bin dirs on PATH in a fresh shell before running `blood`.
-- Reference archives: `blood-dev.zip`,
-  `rust-cuda-main.zip`.
+- Upstream references: Blood compiler (`v0.0.28`) and `rust-cuda` (`main`).
 
 ## Commands (once M0 is done)
 

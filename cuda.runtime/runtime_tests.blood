@@ -45,16 +45,26 @@ done:
 }
 """
 
-/// `RuntimeLib.open()` (PATH search), falling back to the CUDA 12.9 runtime wheel extraction
-/// folder on this machine (`%USERPROFILE%\cuda-libs\cudart-12.9\`).
-priv fn open_runtime() -> RuntimeLib needs { WinKernel } fails { RuntimeError } {
+/// `RuntimeLib.open()` (System32 / app-dir search), falling back to `$BLOOD_CUDA_LIBS\cudart-12.9\`
+/// or `%USERPROFILE%\cuda-libs\cudart-12.9\`.
+priv fn open_runtime() -> RuntimeLib needs { WinKernel, std.sys.Env, std.mem.Arena } fails { RuntimeError } {
     RuntimeLib.open() catch { _ => {
-        RuntimeLib.open_path(c"C:\cuda-libs\\cudart-12.9\\cudart64_12.dll")?
+        let root = if std.sys.Env.var("BLOOD_CUDA_LIBS") is .Some(dir) {
+            dir
+        } else if std.sys.Env.var("USERPROFILE") is .Some(home) {
+            "${home}\\cuda-libs"
+        } else {
+            fail .LibUnavailable
+        }
+        let dll = std.ffi.CStr.from_str("${root}\\cudart-12.9\\cudart64_12.dll") catch {
+            _ => { fail .LibUnavailable }
+        }
+        RuntimeLib.open_path(dll)?
     } }
 }
 
 test "M4: runtime version, device queries, telemetry and error strings" {
-    provide { std.Unsafe, cuda.runtime.WinKernel, cuda.runtime.RuntimeCall } {
+    provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.runtime.WinKernel, cuda.runtime.RuntimeCall } {
         let l = open_runtime() catch { e => { let _ = dbg("SKIP cudart: ${e}"); return } }
         defer RuntimeLib.close(move l)
 
@@ -84,7 +94,7 @@ test "M4: runtime version, device queries, telemetry and error strings" {
 }
 
 test "M4: cudaMalloc / cudaMemcpy / cudaMemset / cudaFree round-trip and last-error codes" {
-    provide { std.Unsafe, cuda.runtime.WinKernel, cuda.runtime.RuntimeCall } {
+    provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.runtime.WinKernel, cuda.runtime.RuntimeCall } {
         let l = open_runtime() catch { e => { let _ = dbg("SKIP cudart: ${e}"); return } }
         defer RuntimeLib.close(move l)
 
@@ -144,7 +154,7 @@ test "M4: cudaMalloc / cudaMemcpy / cudaMemset / cudaFree round-trip and last-er
 }
 
 test "M4: runtime streams and events — async copy, event timing, sync" {
-    provide { std.Unsafe, cuda.runtime.WinKernel, cuda.runtime.RuntimeCall } {
+    provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.runtime.WinKernel, cuda.runtime.RuntimeCall } {
         let l = open_runtime() catch { e => { let _ = dbg("SKIP cudart: ${e}"); return } }
         defer RuntimeLib.close(move l)
 
@@ -190,7 +200,7 @@ test "M4: runtime streams and events — async copy, event timing, sync" {
 }
 
 test "M4: a runtime-allocated buffer drives a driver-layer sum kernel (interop via u64 pointer)" {
-    provide { std.Unsafe, cuda.runtime.WinKernel, cuda.runtime.RuntimeCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+    provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.runtime.WinKernel, cuda.runtime.RuntimeCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
         let l = open_runtime() catch { e => { let _ = dbg("SKIP cudart: ${e}"); return } }
         defer RuntimeLib.close(move l)
 

@@ -4,11 +4,21 @@
 /// `FftPlan.set_stream` runs a transform on a driver `Stream`.
 namespace cuda.fft;
 
-/// `FftLib.open()` (PATH search), falling back to the CUDA 12.9 cuFFT wheel extraction folder on
-/// this machine (`%USERPROFILE%\cuda-libs\cufft-12.9\`).
-priv fn open_fft() -> FftLib needs { WinKernel } fails { FftError } {
+/// `FftLib.open()` (System32 / app-dir search), falling back to `$BLOOD_CUDA_LIBS\cufft-12.9\`
+/// or `%USERPROFILE%\cuda-libs\cufft-12.9\`.
+priv fn open_fft() -> FftLib needs { WinKernel, std.sys.Env, std.mem.Arena } fails { FftError } {
     FftLib.open() catch { _ => {
-        FftLib.open_path(c"C:\cuda-libs\\cufft-12.9\\cufft64_11.dll")?
+        let root = if std.sys.Env.var("BLOOD_CUDA_LIBS") is .Some(dir) {
+            dir
+        } else if std.sys.Env.var("USERPROFILE") is .Some(home) {
+            "${home}\\cuda-libs"
+        } else {
+            fail .LibUnavailable
+        }
+        let dll = std.ffi.CStr.from_str("${root}\\cufft-12.9\\cufft64_11.dll") catch {
+            _ => { fail .LibUnavailable }
+        }
+        FftLib.open_path(dll)?
     } }
 }
 
@@ -40,7 +50,7 @@ priv fn abs_f64(x: f64) -> f64 {
 }
 
 test "M6: cufft64_11 loads, version, plan1d metadata and an invalid plan type is rejected" {
-    provide { std.Unsafe, cuda.fft.WinKernel, cuda.fft.FftCall } {
+    provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.fft.WinKernel, cuda.fft.FftCall } {
         let l = open_fft() catch { e => { let _ = dbg("SKIP cufft: ${e}"); return } }
         defer FftLib.close(move l)
 
@@ -69,7 +79,7 @@ test "M6: cufft64_11 loads, version, plan1d metadata and an invalid plan type is
 }
 
 test "M6: 1-D C2C f32 forward matches a naive DFT and inverse round-trips (n·x)" {
-    provide { std.Unsafe, cuda.fft.WinKernel, cuda.fft.FftCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+    provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.fft.WinKernel, cuda.fft.FftCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
         let l = open_fft() catch { e => { let _ = dbg("SKIP cufft: ${e}"); return } }
         defer FftLib.close(move l)
 
@@ -126,7 +136,7 @@ test "M6: 1-D C2C f32 forward matches a naive DFT and inverse round-trips (n·x)
 }
 
 test "M6: 1-D Z2Z f64 forward matches a naive DFT" {
-    provide { std.Unsafe, cuda.fft.WinKernel, cuda.fft.FftCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+    provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.fft.WinKernel, cuda.fft.FftCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
         let l = open_fft() catch { e => { let _ = dbg("SKIP cufft: ${e}"); return } }
         defer FftLib.close(move l)
 
@@ -177,7 +187,7 @@ test "M6: 1-D Z2Z f64 forward matches a naive DFT" {
 }
 
 test "M6: R2C / C2R f32 — n real inputs give n/2+1 complex bins and come back scaled by n" {
-    provide { std.Unsafe, cuda.fft.WinKernel, cuda.fft.FftCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+    provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.fft.WinKernel, cuda.fft.FftCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
         let l = open_fft() catch { e => { let _ = dbg("SKIP cufft: ${e}"); return } }
         defer FftLib.close(move l)
 
@@ -236,7 +246,7 @@ test "M6: R2C / C2R f32 — n real inputs give n/2+1 complex bins and come back 
 }
 
 test "M6: FftPlan.set_stream runs the transform on a driver Stream" {
-    provide { std.Unsafe, cuda.fft.WinKernel, cuda.fft.FftCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+    provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.fft.WinKernel, cuda.fft.FftCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
         let l = open_fft() catch { e => { let _ = dbg("SKIP cufft: ${e}"); return } }
         defer FftLib.close(move l)
 

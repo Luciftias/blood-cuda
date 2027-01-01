@@ -6,7 +6,7 @@
 Package {
     name: "cuda.fft"
     caps: []
-    test_caps: [.Stdio]
+    test_caps: [.Stdio, .Env]
     deps: [Dep { name: "cuda", allow_ffi: true }]
     ffi: Ffi {
         symbols: [

@@ -262,8 +262,21 @@ test "M2: CUDA graph with a kernel node instantiates, launches and computes sum"
 }
 
 test "M2: cuGraphDebugDotPrint wrote a dot file" {
-    provide { std.sys.SystemFs } {
-        let dot = std.sys.Fs.read("cuda_graph_test.dot")?
+    provide { std.Unsafe, std.sys.SystemFs, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let d = cuda.sys.Driver.open() catch { e => { let _ = dbg("SKIP cuda: ${e}"); return } }
+        defer cuda.sys.Driver.close(move d)
+        cuda.init(d)?
+        let dev = cuda.device.Device.get(d, 0u64)?
+        let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+        let pref = cuda.context.PrimaryCtx.context(pctx)
+        defer cuda.context.PrimaryCtx.release(d, move pctx)?
+        cuda.context.Context.set_current(d, pref)?
+
+        let g = cuda.graph.Graph.create(d)?
+        defer cuda.graph.Graph.close(d, move g)?
+        cuda.graph.Graph.debug_dot(d, g, c"cuda_graph_dot_self_test.dot")?
+
+        let dot = std.sys.Fs.read("cuda_graph_dot_self_test.dot")?
         assert dot.len() > 0u64
         let text = std.text.from_utf8_slice(dot.view_of()) ?? ""
         assert text.contains("digraph")

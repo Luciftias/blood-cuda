@@ -107,16 +107,16 @@ pub fn Program.verify(l: NvvmLib, p: Program, options: [std.ffi.CStr])
     if rc != 0i32 { fail .Status { code: rc.to_u32() } }
 }
 
-/// `nvvmCompileProgram` with `options`. A compilation failure
-/// (`NVVM_ERROR_COMPILATION`, 9) carries the program log in `NvvmError.CompileFailed { log }`;
-/// any other code is `NvvmError.Status { code }`.
+/// `nvvmCompileProgram` with `options`. Compilation and IR-version failures
+/// (`NVVM_ERROR_COMPILATION` = 9, `NVVM_ERROR_IR_VERSION_MISMATCH` = 3) carry the program log in
+/// `NvvmError.CompileFailed { log }`; any other non-zero code is `NvvmError.Status { code }`.
 pub fn Program.compile(l: NvvmLib, p: Program, options: [std.ffi.CStr])
     needs { std.Unsafe, NvvmCall } fails { NvvmError } {
     let addrs: Vec<u64> = option_addrs(options)
     let rc = NvvmCall.nvvmCompileProgram(l.syms.nvvmCompileProgram, p.raw, options.len().to_i32(),
         addrs.view_of())
     if rc == 0i32 { return }
-    if rc == NVVM_ERROR_COMPILATION {
+    if rc == NVVM_ERROR_COMPILATION || rc == NVVM_ERROR_IR_VERSION_MISMATCH {
         fail .CompileFailed { log: Program.log(l, p) }
     }
     fail .Status { code: rc.to_u32() }

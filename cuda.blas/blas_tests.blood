@@ -4,11 +4,21 @@
 /// with a driver `Stream`.
 namespace cuda.blas;
 
-/// `BlasLib.open()` (PATH search), falling back to the CUDA 12.9 cuBLAS wheel extraction folder
-/// on this machine (`%USERPROFILE%\cuda-libs\cublas-12.9\`).
-priv fn open_blas() -> BlasLib needs { WinKernel } fails { BlasError } {
+/// `BlasLib.open()` (System32 / app-dir search), falling back to `$BLOOD_CUDA_LIBS\cublas-12.9\`
+/// or `%USERPROFILE%\cuda-libs\cublas-12.9\`.
+priv fn open_blas() -> BlasLib needs { WinKernel, std.sys.Env, std.mem.Arena } fails { BlasError } {
     BlasLib.open() catch { _ => {
-        BlasLib.open_path(c"C:\cuda-libs\\cublas-12.9\\cublas64_12.dll")?
+        let root = if std.sys.Env.var("BLOOD_CUDA_LIBS") is .Some(dir) {
+            dir
+        } else if std.sys.Env.var("USERPROFILE") is .Some(home) {
+            "${home}\\cuda-libs"
+        } else {
+            fail .LibUnavailable
+        }
+        let dll = std.ffi.CStr.from_str("${root}\\cublas-12.9\\cublas64_12.dll") catch {
+            _ => { fail .LibUnavailable }
+        }
+        BlasLib.open_path(dll)?
     } }
 }
 
@@ -21,7 +31,7 @@ priv fn abs_f64(x: f64) -> f64 {
 }
 
 test "M5: cublas64_12 loads, the handle is created, version and status strings" {
-    provide { std.Unsafe, cuda.blas.WinKernel, cuda.blas.BlasCall } {
+    provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.blas.WinKernel, cuda.blas.BlasCall } {
         let l = open_blas() catch { e => { let _ = dbg("SKIP cublas: ${e}"); return } }
         defer BlasLib.close(move l)
 
@@ -37,7 +47,7 @@ test "M5: cublas64_12 loads, the handle is created, version and status strings" 
 }
 
 test "M5: gemm 64x64 f32 matches a CPU reference (alpha=1, beta=0 then alpha=0.5, beta=2)" {
-    provide { std.Unsafe, cuda.blas.WinKernel, cuda.blas.BlasCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+    provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.blas.WinKernel, cuda.blas.BlasCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
         let l = open_blas() catch { e => { let _ = dbg("SKIP cublas: ${e}"); return } }
         defer BlasLib.close(move l)
 
@@ -116,7 +126,7 @@ test "M5: gemm 64x64 f32 matches a CPU reference (alpha=1, beta=0 then alpha=0.5
 }
 
 test "M5: gemm 16x16 f64 matches a CPU reference (transposed A path)" {
-    provide { std.Unsafe, cuda.blas.WinKernel, cuda.blas.BlasCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+    provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.blas.WinKernel, cuda.blas.BlasCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
         let l = open_blas() catch { e => { let _ = dbg("SKIP cublas: ${e}"); return } }
         defer BlasLib.close(move l)
 
@@ -173,7 +183,7 @@ test "M5: gemm 16x16 f64 matches a CPU reference (transposed A path)" {
 }
 
 test "M5: gemm_strided_batched f32 — 3 batches of 8x8" {
-    provide { std.Unsafe, cuda.blas.WinKernel, cuda.blas.BlasCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+    provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.blas.WinKernel, cuda.blas.BlasCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
         let l = open_blas() catch { e => { let _ = dbg("SKIP cublas: ${e}"); return } }
         defer BlasLib.close(move l)
 
@@ -238,7 +248,7 @@ test "M5: gemm_strided_batched f32 — 3 batches of 8x8" {
 }
 
 test "M5: level 1 f32 — dot, nrm2, axpy, iamax (1-based), scal" {
-    provide { std.Unsafe, cuda.blas.WinKernel, cuda.blas.BlasCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+    provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.blas.WinKernel, cuda.blas.BlasCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
         let l = open_blas() catch { e => { let _ = dbg("SKIP cublas: ${e}"); return } }
         defer BlasLib.close(move l)
 
@@ -320,7 +330,7 @@ test "M5: level 1 f32 — dot, nrm2, axpy, iamax (1-based), scal" {
 }
 
 test "M5: BlasContext.set_stream binds a driver Stream (cublasGetStream round-trips it)" {
-    provide { std.Unsafe, cuda.blas.WinKernel, cuda.blas.BlasCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
+    provide { std.Unsafe, std.mem.Arena, std.sys.SystemEnv, cuda.blas.WinKernel, cuda.blas.BlasCall, cuda.sys.WinKernel, cuda.sys.CuCall } {
         let l = open_blas() catch { e => { let _ = dbg("SKIP cublas: ${e}"); return } }
         defer BlasLib.close(move l)
 

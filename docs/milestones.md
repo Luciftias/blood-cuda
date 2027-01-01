@@ -597,7 +597,7 @@ Done: `examples/` (6 packages, workspace members via `examples/*`), `docs/parity
   (`add.cubin`, `add_sm61.cubin`, `vec_add.cu`, `struct_arg.ptx`) — the Fixtures section now lists
   the four PTX files that exist and says the tests embed them as string constants (no filesystem
   reads); "Locating DLLs" now describes the actual mechanism (plain-name `open()` then the
-  hard-coded `cuda-libs\<lib>-12.9\` fallback via `open_path`, no env-var lookup); tolerances
+  fallback via `BLOOD_CUDA_LIBS` / `%USERPROFILE%\cuda-libs\<lib>-12.9\` using `open_path`); tolerances
   updated to the ones the tests assert; the compile-fail section replaced with the diagnostics
   actually observed (`linear_not_consumed`, `extern_signature`, `large_copy_struct`,
   `unmarked_copy`); `add_sm61.cubin` noted as buildable now (`ptxas.exe` 12.9 extracted) but still

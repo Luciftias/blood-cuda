@@ -25,8 +25,8 @@ panic, no trap).
 | `nvvm_scale` | `cuda`, `cuda.nvvm` | + `nvvm64_40_0.dll` (`cuda-libs\nvvm-12.9\`) |
 | `ptx_lex` | `cuda.ptx` | nothing |
 
-Each example first tries the library by plain name (`open()` — PATH / System32), then falls back
-to the CUDA 12.9 wheel folder under `%USERPROFILE%\cuda-libs\` (the same fallback the
-tests use). The DLLs are not in this repository.
+Each example first tries the library by plain name (`open()` — default DLL search dirs / System32),
+then checks the `BLOOD_CUDA_LIBS` environment variable and falls back to `%USERPROFILE%\cuda-libs\`
+(the same lookup the tests use). The DLLs are not in this repository.
 
 `conv` (cuDNN) from the M10 plan is not here: `cuda.cudnn` is milestone M7 and does not exist yet.

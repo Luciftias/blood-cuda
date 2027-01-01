@@ -14,13 +14,23 @@ extern "C" __global__ void vadd(const float* a, const float* b, float* c, int n)
 }
 """
 
-/// `NvrtcLib.open()` (PATH search), falling back to the CUDA 12.9 wheel folder on this machine.
-priv fn open_nvrtc() -> cuda.nvrtc.NvrtcLib needs { cuda.nvrtc.WinKernel } fails { cuda.nvrtc.NvrtcError } {
+/// `NvrtcLib.open()` (default DLL dirs), falling back to `$BLOOD_CUDA_LIBS\nvrtc-12.9\` or `%USERPROFILE%\cuda-libs\nvrtc-12.9\`.
+priv fn open_nvrtc() -> cuda.nvrtc.NvrtcLib needs { cuda.nvrtc.WinKernel, std.sys.Env, std.mem.Arena } fails { cuda.nvrtc.NvrtcError } {
     cuda.nvrtc.NvrtcLib.open() catch { _ => {
-        cuda.nvrtc.NvrtcLib.open_path(
-            c"C:\cuda-libs\\nvrtc-12.9\\nvrtc64_120_0.dll",
-            c"C:\cuda-libs\\nvrtc-12.9\\nvrtc-builtins64_129.dll",
-        )?
+        let root = if std.sys.Env.var("BLOOD_CUDA_LIBS") is .Some(dir) {
+            dir
+        } else if std.sys.Env.var("USERPROFILE") is .Some(home) {
+            "${home}\\cuda-libs"
+        } else {
+            fail .LibUnavailable
+        }
+        let dll = std.ffi.CStr.from_str("${root}\\nvrtc-12.9\\nvrtc64_120_0.dll") catch {
+            _ => { fail .LibUnavailable }
+        }
+        let builtins = std.ffi.CStr.from_str("${root}\\nvrtc-12.9\\nvrtc-builtins64_129.dll") catch {
+            _ => { fail .LibUnavailable }
+        }
+        cuda.nvrtc.NvrtcLib.open_path(dll, builtins)?
     } }
 }
 
@@ -75,9 +85,9 @@ priv fn run(ptx: str) -> u64 needs { std.Unsafe, cuda.sys.WinKernel, cuda.sys.Cu
     bad
 }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     provide {
-        std.Unsafe,
+        std.Unsafe, std.mem.Arena,
         cuda.nvrtc.WinKernel, cuda.nvrtc.NvrtcCall,
         cuda.sys.WinKernel, cuda.sys.CuCall,
     } {

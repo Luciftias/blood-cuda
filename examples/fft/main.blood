@@ -4,10 +4,20 @@
 /// Run from the workspace root: `blood run fft.main`
 namespace fft;
 
-/// `FftLib.open()` (PATH search), falling back to the CUDA 12.9 cuFFT wheel folder.
-priv fn open_fft() -> cuda.fft.FftLib needs { cuda.fft.WinKernel } fails { cuda.fft.FftError } {
+/// `FftLib.open()` (default DLL dirs), falling back to `$BLOOD_CUDA_LIBS\cufft-12.9\` or `%USERPROFILE%\cuda-libs\cufft-12.9\`.
+priv fn open_fft() -> cuda.fft.FftLib needs { cuda.fft.WinKernel, std.sys.Env, std.mem.Arena } fails { cuda.fft.FftError } {
     cuda.fft.FftLib.open() catch { _ => {
-        cuda.fft.FftLib.open_path(c"C:\cuda-libs\\cufft-12.9\\cufft64_11.dll")?
+        let root = if std.sys.Env.var("BLOOD_CUDA_LIBS") is .Some(dir) {
+            dir
+        } else if std.sys.Env.var("USERPROFILE") is .Some(home) {
+            "${home}\\cuda-libs"
+        } else {
+            fail .LibUnavailable
+        }
+        let dll = std.ffi.CStr.from_str("${root}\\cufft-12.9\\cufft64_11.dll") catch {
+            _ => { fail .LibUnavailable }
+        }
+        cuda.fft.FftLib.open_path(dll)?
     } }
 }
 
@@ -88,9 +98,9 @@ priv fn run(l: cuda.fft.FftLib) -> f64 needs { std.Unsafe, cuda.fft.FftCall, cud
     maxd
 }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     provide {
-        std.Unsafe,
+        std.Unsafe, std.mem.Arena,
         cuda.fft.WinKernel, cuda.fft.FftCall,
         cuda.sys.WinKernel, cuda.sys.CuCall,
     } {

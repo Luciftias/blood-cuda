@@ -4,10 +4,20 @@
 /// Run from the workspace root: `blood run gemm.main`
 namespace gemm;
 
-/// `BlasLib.open()` (PATH search), falling back to the CUDA 12.9 cuBLAS wheel folder.
-priv fn open_blas() -> cuda.blas.BlasLib needs { cuda.blas.WinKernel } fails { cuda.blas.BlasError } {
+/// `BlasLib.open()` (default DLL dirs), falling back to `$BLOOD_CUDA_LIBS\cublas-12.9\` or `%USERPROFILE%\cuda-libs\cublas-12.9\`.
+priv fn open_blas() -> cuda.blas.BlasLib needs { cuda.blas.WinKernel, std.sys.Env, std.mem.Arena } fails { cuda.blas.BlasError } {
     cuda.blas.BlasLib.open() catch { _ => {
-        cuda.blas.BlasLib.open_path(c"C:\cuda-libs\\cublas-12.9\\cublas64_12.dll")?
+        let root = if std.sys.Env.var("BLOOD_CUDA_LIBS") is .Some(dir) {
+            dir
+        } else if std.sys.Env.var("USERPROFILE") is .Some(home) {
+            "${home}\\cuda-libs"
+        } else {
+            fail .LibUnavailable
+        }
+        let dll = std.ffi.CStr.from_str("${root}\\cublas-12.9\\cublas64_12.dll") catch {
+            _ => { fail .LibUnavailable }
+        }
+        cuda.blas.BlasLib.open_path(dll)?
     } }
 }
 
@@ -71,9 +81,9 @@ priv fn run(l: cuda.blas.BlasLib, c: cuda.blas.BlasContext)
     maxd
 }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     provide {
-        std.Unsafe,
+        std.Unsafe, std.mem.Arena,
         cuda.blas.WinKernel, cuda.blas.BlasCall,
         cuda.sys.WinKernel, cuda.sys.CuCall,
     } {

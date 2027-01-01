@@ -39,16 +39,16 @@ test "device name is reported" {
 ## Locating DLLs
 
 - `nvcuda.dll` (and `nvml.dll`): loaded by plain name — `System32` is on the default search path.
-- CUDA libraries from pip wheels are extracted once into `%USERPROFILE%\cuda-libs\<lib>-12.9\`
-  (`cudart-12.9`, `cublas-12.9`, `cufft-12.9`, `nvrtc-12.9`, `nvvm-12.9`, `ptxas-12.9`). Each
-  package's `open()` first tries the plain name (PATH / System32); the tests and examples fall
-  back to the absolute path with `open_path` (`LoadLibraryExA` with
-  `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` = `0x1100`, so a DLL's
-  sibling dependencies — `cublasLt64_12.dll` beside `cublas64_12.dll` — resolve from the same
-  folder).
-- The fallback paths are written into the test/example source for this machine; on another
-  machine put the DLLs on `PATH` (or edit the fallback) — there is no environment-variable lookup
-  in the code today.
+- CUDA libraries from pip wheels are extracted into `%USERPROFILE%\cuda-libs\<lib>-12.9\`
+  (`cudart-12.9`, `cublas-12.9`, `cufft-12.9`, `nvrtc-12.9`, `nvvm-12.9`, `ptxas-12.9`), or any
+  custom directory pointed to by the `BLOOD_CUDA_LIBS` environment variable. Each package's
+  `open()` first tries the plain name (default DLL search dirs / System32); the tests and examples
+  fall back to `$BLOOD_CUDA_LIBS\<lib>-12.9\` (or `%USERPROFILE%\cuda-libs\<lib>-12.9\`) via
+  `open_path` (`LoadLibraryExA` with `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR |
+  LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` = `0x1100`, so a DLL's sibling dependencies — `cublasLt64_12.dll`
+  beside `cublas64_12.dll` — resolve from the same folder).
+- Set `BLOOD_CUDA_LIBS` on another machine if your extracted wheels live outside
+  `%USERPROFILE%\cuda-libs\`.
 - Wheel layouts (2026-12-31): cu12 wheels put DLLs under `nvidia/cuda_runtime/bin/`,
   `nvidia/cublas/bin/`, `nvidia/cufft/bin/`, `nvidia/cuda_nvrtc/bin/`, `nvidia/cudnn/bin/`, and
   `nvidia/cuda_nvcc/bin/` + `nvidia/cuda_nvcc/nvvm/bin/`; the cu13-style wheels use

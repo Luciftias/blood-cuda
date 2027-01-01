@@ -7,7 +7,7 @@ namespace nvvm_scale;
 /// NVVM IR 2.0: `!nvvmir.version` = 2.0 / dbg 3.2 and the kernel annotation that makes libNVVM
 /// emit `.visible .entry` (without it the function is a plain `.func`).
 priv const DSCALE_IR: str = """
-target datalayout = "e-p:64:64:64-i1:8:8-i8:8:8-i16:16:16-i32:32:32-i64:64:64-f32:32:32-f64:64:64-v16:16:16-v32:32:32-v64:64:64-v128:128:128-n16:32:64"
+target datalayout = "e-p:64:64:64-i1:8:8-i8:8:8-i16:16:16-i32:32:32-i64:64:64-i128:128:128-f32:32:32-f64:64:64-v16:16:16-v32:32:32-v64:64:64-v128:128:128-n16:32:64"
 target triple = "nvptx64-nvidia-cuda"
 
 define void @dscale(float* %x, float* %out, i32 %n) {
@@ -34,10 +34,20 @@ declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()
 !1 = !{void (float*, float*, i32)* @dscale, !"kernel", i32 1}
 """
 
-/// `NvvmLib.open()` (PATH search), falling back to the CUDA 12.9 nvcc wheel folder.
-priv fn open_nvvm() -> cuda.nvvm.NvvmLib needs { cuda.nvvm.WinKernel } fails { cuda.nvvm.NvvmError } {
+/// `NvvmLib.open()` (default DLL dirs), falling back to `$BLOOD_CUDA_LIBS\nvvm-12.9\` or `%USERPROFILE%\cuda-libs\nvvm-12.9\`.
+priv fn open_nvvm() -> cuda.nvvm.NvvmLib needs { cuda.nvvm.WinKernel, std.sys.Env, std.mem.Arena } fails { cuda.nvvm.NvvmError } {
     cuda.nvvm.NvvmLib.open() catch { _ => {
-        cuda.nvvm.NvvmLib.open_path(c"C:\cuda-libs\\nvvm-12.9\\nvvm64_40_0.dll")?
+        let root = if std.sys.Env.var("BLOOD_CUDA_LIBS") is .Some(dir) {
+            dir
+        } else if std.sys.Env.var("USERPROFILE") is .Some(home) {
+            "${home}\\cuda-libs"
+        } else {
+            fail .LibUnavailable
+        }
+        let dll = std.ffi.CStr.from_str("${root}\\nvvm-12.9\\nvvm64_40_0.dll") catch {
+            _ => { fail .LibUnavailable }
+        }
+        cuda.nvvm.NvvmLib.open_path(dll)?
     } }
 }
 
@@ -84,9 +94,9 @@ priv fn run(ptx: str) -> u64 needs { std.Unsafe, cuda.sys.WinKernel, cuda.sys.Cu
     bad
 }
 
-pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+pub fn main() needs { std.sys.Stdio, std.sys.Env } fails { std.sys.IoError } {
     provide {
-        std.Unsafe,
+        std.Unsafe, std.mem.Arena,
         cuda.nvvm.WinKernel, cuda.nvvm.NvvmCall,
         cuda.sys.WinKernel, cuda.sys.CuCall,
     } {
