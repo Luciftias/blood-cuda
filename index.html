@@ -1,0 +1,1102 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Blood CUDA v0.1.0 — Zero-Toolkit NVIDIA CUDA Compute in Blood</title>
+  <meta name="description" content="Zero-toolkit NVIDIA CUDA host bindings and compute libraries written in Blood v0.0.28. 208 runtime-resolved exports, compile-time linear GPU handles, and 61/61 live GTX 1060 tests passing." />
+  <meta property="og:title" content="Blood CUDA v0.1.0 — Zero-Toolkit CUDA Compute, Proven at Compile Time" />
+  <meta property="og:description" content="Interactive explorer for Blood CUDA: 4,096-byte KernelParams arena simulator, linear ownership checker, SIMT warp calculator, and verified GTX 1060 telemetry." />
+  <meta property="og:type" content="website" />
+  <meta property="og:url" content="https://luciftias.github.io/blood-cuda/" />
+  <meta property="og:image" content="https://luciftias.github.io/blood-cuda/assets/banner.jpg" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" type="image/jpeg" href="assets/logo.jpg" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="styles.css" />
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to main content</a>
+
+  <!-- Sticky Top Instrument Navigation -->
+  <header class="site-header">
+    <div class="container nav-inner">
+      <a class="brand" href="#overview" aria-label="Blood CUDA home">
+        <img class="brand-logo" src="assets/logo.jpg" alt="Blood CUDA emblem" width="28" height="28" />
+        <span class="brand-name">Blood CUDA</span>
+        <span class="version-pill">v0.1.0</span>
+      </a>
+
+      <nav aria-label="Primary navigation">
+        <ul class="nav-links" id="desktop-nav">
+          <li><a href="#overview">Overview</a></li>
+          <li><a href="#arena-lab">Arena Lab</a></li>
+          <li><a href="#linear-safety">Linear Safety</a></li>
+          <li><a href="#architecture">Architecture</a></li>
+          <li><a href="#simt-code">SIMT &amp; Code</a></li>
+          <li><a href="#packages">Packages</a></li>
+          <li><a href="#benchmarks">Benchmarks</a></li>
+          <li><a href="#quickstart">Quickstart</a></li>
+        </ul>
+      </nav>
+
+      <div class="nav-actions">
+        <a class="nav-btn" href="https://github.com/Luciftias/blood-cuda" target="_blank" rel="noopener noreferrer">
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.08 3.29 9.39 7.86 10.91.57.11.78-.25.78-.55 0-.27-.01-1.17-.02-2.12-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.04-.71.08-.7.08-.7 1.15.08 1.76 1.18 1.76 1.18 1.03 1.76 2.69 1.25 3.35.96.1-.74.4-1.25.73-1.54-2.55-.29-5.23-1.28-5.23-5.68 0-1.26.45-2.29 1.18-3.1-.12-.29-.51-1.46.11-3.05 0 0 .97-.31 3.17 1.18a10.95 10.95 0 0 1 5.78 0c2.2-1.49 3.16-1.18 3.16-1.18.63 1.59.24 2.76.12 3.05.74.81 1.18 1.84 1.18 3.1 0 4.41-2.69 5.39-5.25 5.67.41.36.78 1.06.78 2.13 0 1.54-.01 2.78-.01 3.16 0 .31.21.67.79.55A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/></svg>
+          GitHub
+        </a>
+        <a class="nav-btn nav-btn-accent nav-btn-release" href="https://github.com/Luciftias/blood-cuda/releases/tag/v0.1.0" target="_blank" rel="noopener noreferrer">
+          Release v0.1.0
+        </a>
+        <button class="menu-toggle" id="menu-toggle" type="button" aria-label="Toggle navigation menu" aria-expanded="false" aria-controls="mobile-drawer">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true">
+            <line x1="3" y1="6" x2="21" y2="6" />
+            <line x1="3" y1="12" x2="21" y2="12" />
+            <line x1="3" y1="18" x2="21" y2="18" />
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <div class="mobile-drawer" id="mobile-drawer" aria-label="Mobile navigation">
+    <ul>
+      <li><a class="mobile-nav-link" href="#overview">Overview</a></li>
+      <li><a class="mobile-nav-link" href="#arena-lab">Arena Lab (ADR 0008)</a></li>
+      <li><a class="mobile-nav-link" href="#linear-safety">Linear Safety (ADR 0002)</a></li>
+      <li><a class="mobile-nav-link" href="#architecture">Architecture &amp; FFI</a></li>
+      <li><a class="mobile-nav-link" href="#simt-code">SIMT &amp; Code Explorer</a></li>
+      <li><a class="mobile-nav-link" href="#packages">Workspace Packages</a></li>
+      <li><a class="mobile-nav-link" href="#benchmarks">Telemetry &amp; Benchmarks</a></li>
+      <li><a class="mobile-nav-link" href="#quickstart">Quickstart &amp; ADRs</a></li>
+    </ul>
+    <div class="mobile-drawer-actions">
+      <a class="nav-btn" href="https://github.com/Luciftias/blood-cuda" target="_blank" rel="noopener noreferrer">GitHub Repo</a>
+      <a class="nav-btn nav-btn-accent" href="https://github.com/Luciftias/blood-cuda/releases/tag/v0.1.0" target="_blank" rel="noopener noreferrer">Release v0.1.0</a>
+    </div>
+  </div>
+
+  <main id="main-content">
+    <!-- ==================== HERO ==================== -->
+    <section class="hero" id="overview">
+      <div class="container">
+        <div class="hero-grid">
+          <div class="hero-left">
+            <div class="hero-eyebrow">
+              <span class="status-pulse" aria-hidden="true"></span>
+              <span>BLOOD v0.0.28 &middot; CUDA DRIVER ABI 13.0 &middot; CUDA 12.9 COMPUTE LIBS</span>
+            </div>
+
+            <h1 class="hero-title">
+              Zero-Toolkit CUDA Compute,
+              <span class="accent-crimson">Proven</span> at
+              <span class="accent-cuda">Compile Time.</span>
+            </h1>
+
+            <p class="hero-copy">
+              No C sources, no <code>bindgen</code>, no <code>cuda.lib</code>, and no multi-gigabyte CUDA Toolkit required to build. Every owning GPU handle is a Blood <strong><code>linear</code> type</strong> — VRAM leaks and double-frees fail to compile before touching silicon.
+            </p>
+
+            <div class="hero-cta-row">
+              <a class="btn btn-primary" href="#arena-lab">
+                Launch Interactive Labs
+                <span aria-hidden="true">&darr;</span>
+              </a>
+              <a class="btn btn-secondary" href="https://github.com/Luciftias/blood-cuda" target="_blank" rel="noopener noreferrer">
+                View on GitHub
+              </a>
+              <a class="btn btn-ghost" href="https://github.com/Luciftias/blood-cuda/blob/main/docs/architecture.md" target="_blank" rel="noopener noreferrer">
+                Read Docs
+              </a>
+            </div>
+
+            <div class="hero-invariants" aria-label="Key architectural invariants">
+              <span><span class="tick">&check;</span> <code>LoadLibraryExA</code> + <code>@indirect</code></span>
+              <span><span class="tick">&check;</span> Enforced <code>caps: []</code> libraries</span>
+              <span><span class="tick">&check;</span> Zero mutable globals</span>
+              <span><span class="tick">&check;</span> 9 / 11 milestones complete</span>
+            </div>
+          </div>
+
+          <aside class="hardware-frame" aria-label="Blood CUDA brand emblem and verified hardware baseline">
+            <div class="frame-topbar">
+              <span class="frame-dots" aria-hidden="true">
+                <span class="frame-dot crimson"></span>
+                <span class="frame-dot amber"></span>
+                <span class="frame-dot cuda"></span>
+              </span>
+              <span>TARGET SILICON PROBE &middot; LIVE VERIFIED</span>
+            </div>
+            <div class="frame-media">
+              <img src="assets/banner.jpg" alt="Blood CUDA — Zero-Toolkit GPU Compute in Blood" width="1344" height="540" />
+            </div>
+            <div class="frame-probe">
+              <div class="probe-item">
+                <span class="probe-label">Verified GPU</span>
+                <span class="probe-val">GeForce GTX 1060 6 GB (sm_61)</span>
+              </div>
+              <div class="probe-item">
+                <span class="probe-label">Display Driver</span>
+                <span class="probe-val">582.66 &middot; nvcuda.dll (717 cu*)</span>
+              </div>
+              <div class="probe-item">
+                <span class="probe-label">Toolchain</span>
+                <span class="probe-val">Blood v0.0.28 + LLVM 23.1.7</span>
+              </div>
+              <div class="probe-item">
+                <span class="probe-label">Workspace Gate</span>
+                <span class="probe-val ok">blood check &amp; lint: 0 findings</span>
+              </div>
+            </div>
+          </aside>
+        </div>
+
+        <!-- Verified Telemetry Bar -->
+        <div class="telemetry-strip" role="region" aria-label="Verified v0.1.0 telemetry counters">
+          <div class="telemetry-cell accent-cuda">
+            <div class="telemetry-value">61 / 61</div>
+            <div class="telemetry-label">Live GPU Tests Passing</div>
+            <div class="telemetry-sub">GTX 1060 sm_61 &middot; 7 library suites</div>
+          </div>
+          <div class="telemetry-cell accent-crimson">
+            <div class="telemetry-value">208</div>
+            <div class="telemetry-label">Runtime-Resolved Exports</div>
+            <div class="telemetry-sub">6 NVIDIA DLLs &middot; 0 static links</div>
+          </div>
+          <div class="telemetry-cell accent-cyan">
+            <div class="telemetry-value">9,790</div>
+            <div class="telemetry-label">Lines of Blood</div>
+            <div class="telemetry-sub">61 files &middot; 7 caps: [] libs + 6 apps</div>
+          </div>
+          <div class="telemetry-cell accent-amber">
+            <div class="telemetry-value">0</div>
+            <div class="telemetry-label">Lint Findings &middot; C Files &middot; Globals</div>
+            <div class="telemetry-sub">blood check clean &middot; pure Blood FFI</div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== LAB 1: KERNELPARAMS ARENA SIMULATOR ==================== -->
+    <section class="section" id="arena-lab">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <div class="section-kicker">
+              <span class="dot" aria-hidden="true"></span>
+              <span>Interactive Lab 01 &middot; Address-Free Kernel Launch</span>
+            </div>
+            <h2 class="section-title"><code>KernelParams</code> 4,096-Byte Pinned-Host Arena</h2>
+            <p class="section-lead">
+              <code>cuLaunchKernel</code> expects a <code>void**</code> array of host RAM pointers, but Blood <code>v0.0.28</code> intentionally has no <code>&amp;x</code> address-of operator for stack locals. Blood CUDA allocates one <strong>4,096-byte page-locked host block</strong> at base address <code>B</code> (<code>cuMemAllocHost_v2</code>): bytes <code>0..512</code> hold a 64-slot pointer directory, and bytes <code>512..4096</code> pack aligned argument values so every pointer is pure integer addition <code>B + offset_k</code>.
+            </p>
+          </div>
+          <a class="adr-ref" href="https://github.com/Luciftias/blood-cuda/blob/main/docs/decisions/0008-kernel-params.md" target="_blank" rel="noopener noreferrer">
+            ADR 0008 &nearr;
+          </a>
+        </div>
+
+        <div class="instrument-chassis">
+          <div class="chassis-bar">
+            <div class="chassis-title">
+              <span>ARENA INSPECTOR // <code>cuda/function.blood</code></span>
+              <span class="chassis-badge">C = 4,096 B &middot; P = 512 B (64 &times; 8 B)</span>
+            </div>
+            <div class="control-group" role="tablist" aria-label="Arena view mode">
+              <button class="ctrl-btn is-active" id="arena-mode-sim" type="button" role="tab" aria-selected="true">Interactive Simulator</button>
+              <button class="ctrl-btn" id="arena-mode-svg" type="button" role="tab" aria-selected="false">Reference Schematic (Fig. 2)</button>
+            </div>
+          </div>
+
+          <div class="chassis-body">
+            <!-- Simulator View -->
+            <div id="arena-sim-view">
+              <div class="arena-toolbar">
+                <div class="control-group" aria-label="Arena presets">
+                  <button class="ctrl-btn is-cuda is-active" id="preset-sum" type="button">Load <code>sum_sm61</code> (x, y, out, n)</button>
+                  <button class="ctrl-btn" id="preset-mixed" type="button">Load Mixed Alignment (u8, f64, u16, u32)</button>
+                  <button class="ctrl-btn" id="preset-clear" type="button">Clear Arena</button>
+                </div>
+                <span class="mono" style="font-size: 0.74rem; color: var(--ink-muted);">Click or hover any <code>Ptr[k]</code> or payload slot to inspect bytes</span>
+              </div>
+
+              <!-- Push Parameter Buttons -->
+              <div class="push-grid" role="group" aria-label="Push kernel parameter types">
+                <button class="push-btn align-8" type="button" data-push="DevicePtr">
+                  <span class="push-btn-type">+ DevicePtr</span>
+                  <span class="push-btn-meta">8 B &middot; align 8</span>
+                </button>
+                <button class="push-btn align-8" type="button" data-push="u64">
+                  <span class="push-btn-type">+ u64</span>
+                  <span class="push-btn-meta">8 B &middot; align 8</span>
+                </button>
+                <button class="push-btn align-8" type="button" data-push="f64">
+                  <span class="push-btn-type">+ f64</span>
+                  <span class="push-btn-meta">8 B &middot; align 8</span>
+                </button>
+                <button class="push-btn align-4" type="button" data-push="u32">
+                  <span class="push-btn-type">+ u32</span>
+                  <span class="push-btn-meta">4 B &middot; align 4</span>
+                </button>
+                <button class="push-btn align-4" type="button" data-push="i32">
+                  <span class="push-btn-type">+ i32</span>
+                  <span class="push-btn-meta">4 B &middot; align 4</span>
+                </button>
+                <button class="push-btn align-4" type="button" data-push="f32">
+                  <span class="push-btn-type">+ f32</span>
+                  <span class="push-btn-meta">4 B &middot; align 4</span>
+                </button>
+                <button class="push-btn align-2" type="button" data-push="u16">
+                  <span class="push-btn-type">+ u16</span>
+                  <span class="push-btn-meta">2 B &middot; align 2</span>
+                </button>
+                <button class="push-btn align-1" type="button" data-push="u8">
+                  <span class="push-btn-type">+ u8</span>
+                  <span class="push-btn-meta">1 B &middot; align 1</span>
+                </button>
+              </div>
+
+              <!-- Live Alignment Formula -->
+              <div class="arena-formula-panel">
+                <div>
+                  <div class="arena-formula-row">
+                    <span class="math-expr">
+                      <span class="math-var">offset<sub>k</sub></span>
+                      <span class="math-op">=</span>
+                      <span>&lfloor;</span>
+                      <span class="frac">
+                        <span class="num"><span class="math-var">u<sub>k</sub></span> + <span class="math-var">a<sub>k</sub></span> &minus; 1</span>
+                        <span class="den"><span class="math-var">a<sub>k</sub></span></span>
+                      </span>
+                      <span>&rfloor;</span>
+                      <span class="math-op">&middot;</span>
+                      <span class="math-var">a<sub>k</sub></span>
+                    </span>
+                    <span class="arena-formula-sep" aria-hidden="true">|</span>
+                    <span class="math-expr">
+                      <span class="math-var">u<sub>k+1</sub></span>
+                      <span class="math-op">=</span>
+                      <span class="math-var">offset<sub>k</sub></span>
+                      <span class="math-op">+</span>
+                      <span class="math-var">s<sub>k</sub></span>
+                    </span>
+                  </div>
+                  <div class="arena-calc-live" id="arena-calc-live"></div>
+                </div>
+                <div class="arena-base-badge">
+                  <span>Pinned Base <code>B</code> (<code>void**</code>)</span>
+                  <strong>0x00000204_10000000</strong>
+                </div>
+              </div>
+
+              <!-- Dual-Region Interactive Memory Strip -->
+              <div class="arena-regions">
+                <div class="arena-region is-dir">
+                  <div class="region-head">
+                    <span class="region-title">Pointer Directory (void** kernelParams)</span>
+                    <span class="region-range">[B+0x000 .. B+0x200) &middot; 512 B</span>
+                  </div>
+                  <div class="ptr-slots-grid" id="arena-ptr-grid" aria-live="polite"></div>
+                </div>
+
+                <div class="arena-region is-payload">
+                  <div class="region-head">
+                    <span class="region-title">Aligned Value Payload (DMA-Pinned)</span>
+                    <span class="region-range">[B+0x200 .. B+0x1000) &middot; 3,584 B</span>
+                  </div>
+                  <div class="payload-blocks-wrap" id="arena-payload-wrap" aria-live="polite"></div>
+                </div>
+              </div>
+
+              <!-- Selected / Hovered Slot Inspector -->
+              <div class="arena-inspector" id="arena-inspector" aria-label="Selected arena slot metadata">
+                <div class="insp-cell">
+                  <span class="insp-label">Selected Slot</span>
+                  <span class="insp-val" id="insp-slot">&mdash;</span>
+                </div>
+                <div class="insp-cell">
+                  <span class="insp-label">Blood Type</span>
+                  <span class="insp-val" id="insp-type">&mdash;</span>
+                </div>
+                <div class="insp-cell">
+                  <span class="insp-label">Size / Align</span>
+                  <span class="insp-val" id="insp-size">&mdash;</span>
+                </div>
+                <div class="insp-cell">
+                  <span class="insp-label">Padding Inserted</span>
+                  <span class="insp-val" id="insp-pad">&mdash;</span>
+                </div>
+                <div class="insp-cell">
+                  <span class="insp-label">Byte Offset</span>
+                  <span class="insp-val" id="insp-offset">&mdash;</span>
+                </div>
+                <div class="insp-cell">
+                  <span class="insp-label">Pinned Address (<span class="math-keep-case">B + offset</span>)</span>
+                  <span class="insp-val" id="insp-addr" style="color: var(--cyan);">&mdash;</span>
+                </div>
+              </div>
+
+              <!-- Live Capacity Meter -->
+              <div class="capacity-footer">
+                <div class="capacity-stats" id="arena-capacity-stats"></div>
+                <div class="capacity-bar-track" role="img" aria-label="Arena byte occupancy bar">
+                  <div class="cap-seg-dir" id="cap-seg-dir" style="width: 12.5%"></div>
+                  <div class="cap-seg-val" id="cap-seg-val" style="width: 0.7%"></div>
+                  <div class="cap-seg-pad" id="cap-seg-pad" style="width: 0%"></div>
+                </div>
+                <div class="capacity-legend">
+                  <span><span class="legend-swatch dir"></span>Reserved Ptr[] Directory (512 B)</span>
+                  <span><span class="legend-swatch val"></span>Aligned Payload Values</span>
+                  <span><span class="legend-swatch pad"></span>Alignment Padding Bytes</span>
+                </div>
+              </div>
+              <div class="arena-error-toast is-hidden" id="arena-error-toast" role="alert"></div>
+            </div>
+
+            <!-- Reference Schematic View -->
+            <div class="schematic-view is-hidden" id="arena-svg-view">
+              <img src="assets/arena-memory-schematic.svg" alt="Figure 2 — KernelParams Pinned-Host Arena and WDDM VMM Page Mapping Pipeline" width="1080" height="410" />
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== LAB 2: LINEAR RESOURCE OWNERSHIP CHECKER ==================== -->
+    <section class="section" id="linear-safety">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <div class="section-kicker is-cuda">
+              <span class="dot" aria-hidden="true"></span>
+              <span>Interactive Lab 02 &middot; The Vault-Key Rule</span>
+            </div>
+            <h2 class="section-title">Compile-Time Linear Resource Ownership</h2>
+            <p class="section-lead">
+              Copyable views (<code>DevicePtr</code>, <code>StreamRef</code>, <code>ContextRef</code>) live in unrestricted context <code>&Gamma;</code> and can be shared freely. Owning handles (<code>Driver</code>, <code>DeviceBuffer&lt;T&gt;</code>, <code>KernelParams</code>, <code>Graph</code>) are Blood <strong><code>linear</code> types</strong> in context <code>&Delta;</code> — like a physical vault key that must be handed back via <code>move</code> exactly once on every exit path.
+            </p>
+          </div>
+          <a class="adr-ref" href="https://github.com/Luciftias/blood-cuda/blob/main/docs/decisions/0002-linear-handles.md" target="_blank" rel="noopener noreferrer">
+            ADR 0002 &nearr;
+          </a>
+        </div>
+
+        <div class="math-strip" style="margin-bottom: 20px;" aria-label="Linear typing judgment">
+          <span class="math-expr">
+            <span class="math-var">&Gamma;</span>;&nbsp;<span class="math-var">&Delta;</span>
+            <span class="math-op">&vdash;</span>
+            <span class="math-var">e</span> : <span class="math-var">&tau;</span>
+            <span class="math-kw">needs</span> <span class="math-accent">&Sigma;</span>
+            <span class="math-kw">fails</span> <span class="math-warn">E</span>
+          </span>
+          <span class="math-op" aria-hidden="true">|</span>
+          <span class="math-prose">
+            &Delta; split disjointly (&Delta;<sub>1</sub> &uplus; &Delta;<sub>2</sub>) across <code>let</code> &middot; exiting scope with live <code>x &isin; &Delta;</code> fails <code>blood check</code>
+          </span>
+        </div>
+
+        <div class="instrument-chassis">
+          <div class="chassis-bar">
+            <div class="chassis-title">
+              <span>LINEAR LIFETIME CHECKER // <code>blood check</code> DIAGNOSTICS</span>
+              <span class="chassis-badge">No RAII Drop &middot; Explicit Close Errors</span>
+            </div>
+            <span class="mono" style="font-size: 0.74rem; color: var(--ink-muted);">Select a scenario to inspect compile-time state transitions</span>
+          </div>
+
+          <div class="chassis-body">
+            <div class="scenario-tabs" role="tablist" aria-label="Linear safety scenarios">
+              <button class="scenario-tab is-valid is-active" type="button" role="tab" aria-selected="true" data-scenario="valid">
+                <span class="scenario-badge pass">OK: CHECK</span>
+                <span class="scenario-name">1. Valid Lifecycle</span>
+              </button>
+              <button class="scenario-tab" type="button" role="tab" aria-selected="false" data-scenario="leak">
+                <span class="scenario-badge fail">COMPILE ERR</span>
+                <span class="scenario-name">2. Leak Bug (Missing defer)</span>
+              </button>
+              <button class="scenario-tab" type="button" role="tab" aria-selected="false" data-scenario="double_free">
+                <span class="scenario-badge fail">COMPILE ERR</span>
+                <span class="scenario-name">3. Double-Free Bug</span>
+              </button>
+              <button class="scenario-tab" type="button" role="tab" aria-selected="false" data-scenario="early_q">
+                <span class="scenario-badge fail">COMPILE ERR</span>
+                <span class="scenario-name">4. Early <code>?</code> Before <code>defer</code></span>
+              </button>
+            </div>
+
+            <div class="linear-workbench">
+              <div class="code-panel">
+                <div class="code-panel-head">
+                  <span id="linear-filename">launch_valid.blood</span>
+                  <span id="linear-file-tag" style="color: var(--cuda-bright);">ALL PATHS VERIFIED</span>
+                </div>
+                <div class="code-lines" id="linear-code-lines" role="region" aria-label="Blood code example"></div>
+              </div>
+
+              <div class="linear-right-col">
+                <div class="automaton-card">
+                  <div class="automaton-title">4-State Handle Automaton</div>
+                  <div class="automaton-states" id="automaton-states">
+                    <div class="state-node" data-state="S0">
+                      <div class="state-node-id">S0 &middot; INIT</div>
+                      <div class="state-node-name">Unallocated</div>
+                      <div class="state-node-sub">No GPU resource held</div>
+                    </div>
+                    <div class="state-node" data-state="S1">
+                      <div class="state-node-id">S1 &middot; OWNED</div>
+                      <div class="state-node-name">Live Linear (x &isin; &Delta;)</div>
+                      <div class="state-node-sub">Must be moved once</div>
+                    </div>
+                    <div class="state-node" data-state="S2">
+                      <div class="state-node-id">S2 &middot; BORROW</div>
+                      <div class="state-node-name">Copy View (&Gamma;)</div>
+                      <div class="state-node-sub">DevicePtr / StreamRef</div>
+                    </div>
+                    <div class="state-node" data-state="S3">
+                      <div class="state-node-id">S3 &middot; FREED</div>
+                      <div class="state-node-name">Consumed (&Delta; \ {x})</div>
+                      <div class="state-node-sub">free(d, move x) done</div>
+                    </div>
+                  </div>
+                  <div class="automaton-caption" id="automaton-caption"></div>
+                </div>
+
+                <div class="compiler-terminal">
+                  <div class="terminal-head">
+                    <span>$ blood check</span>
+                    <span class="terminal-status ok" id="linear-term-status">EXIT 0</span>
+                  </div>
+                  <pre class="terminal-body" id="linear-term-output"></pre>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Comparison Table -->
+        <div class="comparison-wrap" aria-label="Comparison of CUDA C/C++, Rust rust-cuda, and Blood CUDA">
+          <div class="table-scroll">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th scope="col">Dimension</th>
+                  <th scope="col">CUDA C / C++</th>
+                  <th scope="col">Rust (<code>rust-cuda</code> / <code>cust</code>)</th>
+                  <th scope="col" class="col-blood">Blood CUDA (<code>v0.1.0</code>)</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td class="col-dim">Build-Time CUDA SDK</td>
+                  <td>Required (<code>nvcc</code>, headers, <code>cuda.lib</code>)</td>
+                  <td>Required (<code>bindgen</code>, <code>libcuda</code> stubs)</td>
+                  <td class="col-blood"><strong>None</strong> (<code>LoadLibraryExA</code> + <code>@indirect</code>)</td>
+                </tr>
+                <tr>
+                  <td class="col-dim">Resource Lifetime Safety</td>
+                  <td>Manual <code>cu*Destroy</code> / C++ RAII</td>
+                  <td>RAII <code>Drop</code> (<code>mem::forget</code> leaks allowed)</td>
+                  <td class="col-blood"><strong>Compile-time <code>linear</code> types</strong> (must consume once)</td>
+                </tr>
+                <tr>
+                  <td class="col-dim">Global Mutable State</td>
+                  <td>Process-wide implicit runtime state</td>
+                  <td>Global FFI / lazy statics</td>
+                  <td class="col-blood"><strong>None</strong> (explicit linear <code>Driver</code> / <code>*Lib</code> handle)</td>
+                </tr>
+                <tr>
+                  <td class="col-dim">Library Capabilities</td>
+                  <td>Unrestricted host process</td>
+                  <td>Unrestricted host process</td>
+                  <td class="col-blood"><strong>Enforced <code>caps: []</code></strong> + exact <code>ffi.symbols</code> allowlist</td>
+                </tr>
+                <tr>
+                  <td class="col-dim">Kernel Authoring</td>
+                  <td><code>nvcc</code> / NVRTC</td>
+                  <td><code>rustc_codegen_nvvm</code> / PTX</td>
+                  <td class="col-blood"><strong>PTX ISA &middot; NVRTC CUDA C &middot; libNVVM IR 2.0</strong></td>
+                </tr>
+                <tr>
+                  <td class="col-dim">Error Propagation</td>
+                  <td>Integer <code>CUresult</code> codes</td>
+                  <td><code>Result&lt;T, CudaError&gt;</code> (hidden in <code>Drop</code>)</td>
+                  <td class="col-blood"><strong><code>fails { Error }</code></strong> (close errors explicit, raw codes kept)</td>
+                </tr>
+                <tr>
+                  <td class="col-dim">Pascal (<code>sm_61</code>) on CUDA 13</td>
+                  <td>Toolkit 13 drops <code>sm_61</code> libraries</td>
+                  <td>Tied to linked Toolkit version</td>
+                  <td class="col-blood"><strong>Hybrid:</strong> CUDA 13.0 driver + CUDA 12.9 wheels</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== ARCHITECTURE & RUNTIME FFI ==================== -->
+    <section class="section" id="architecture">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <div class="section-kicker is-cyan">
+              <span class="dot" aria-hidden="true"></span>
+              <span>Architecture &amp; Capability Isolation</span>
+            </div>
+            <h2 class="section-title">Sealed Runtime FFI Bridge &amp; 4-Layer Stack</h2>
+            <p class="section-lead">
+              Every native NVIDIA function pointer is resolved at run time via <code>LoadLibraryExA(..., 0x1000)</code> and <code>GetProcAddress</code>, stored inside a linear <code>Driver</code> or <code>*Lib</code> table, and called only through package-private <code>@indirect</code> ops. Select any layer below to inspect its trust boundary and invariants.
+            </p>
+          </div>
+          <a class="adr-ref" href="https://github.com/Luciftias/blood-cuda/blob/main/docs/decisions/0001-runtime-symbol-loading.md" target="_blank" rel="noopener noreferrer">
+            ADR 0001 &amp; 0006 &nearr;
+          </a>
+        </div>
+
+        <figure class="figure-plate">
+          <div class="figure-plate-head">
+            <span>FIG. A &mdash; BLOOD HOST &rarr; RUNTIME FFI &rarr; CUDA GPU</span>
+            <span>0 static imports &middot; 208 resolved exports &middot; 6 DLL families</span>
+          </div>
+          <img class="figure-plate-img" src="assets/architecture-bridge.jpg" alt="Blood Host to Runtime FFI to CUDA GPU technical bridge diagram" width="1344" height="600" />
+          <figcaption class="figure-plate-caption">
+            <strong>User-mode boundary:</strong> Blood CUDA wraps NVIDIA's user-mode driver front-end (<code>nvcuda.dll</code>) and compute DLLs. If a symbol is missing during startup, the library unloads cleanly and fails with <code>Error.MissingSymbol</code>; if no driver exists, programs receive <code>Error.DriverUnavailable</code> instead of an OS loader crash.
+          </figcaption>
+        </figure>
+
+        <!-- Interactive 4-Layer Explorer -->
+        <div class="arch-explorer">
+          <div class="layer-stack" role="tablist" aria-label="Architecture layers">
+            <button class="layer-btn is-active" type="button" role="tab" aria-selected="true" data-layer="3">
+              <div>
+                <div class="layer-num">Layer 3 &middot; Composition Root</div>
+                <div class="layer-title">Application Root &amp; <code>provide</code></div>
+                <div class="layer-sub">6 examples + test harnesses wire FFI effects explicitly</div>
+              </div>
+              <span class="layer-pill">allow_ffi: true</span>
+            </button>
+
+            <button class="layer-btn" type="button" role="tab" aria-selected="false" data-layer="2">
+              <div>
+                <div class="layer-num">Layer 2 &middot; Safe Public API</div>
+                <div class="layer-title">7 Checked Public Packages (<code>caps: []</code>)</div>
+                <div class="layer-sub">Linear handles, overflow-checked bounds, pure traits</div>
+              </div>
+              <span class="layer-pill">caps: []</span>
+            </button>
+
+            <button class="layer-btn" type="button" role="tab" aria-selected="false" data-layer="1">
+              <div>
+                <div class="layer-num">Layer 1 &middot; FFI Membrane</div>
+                <div class="layer-title">Sealed <code>*.sys</code> <code>@indirect</code> Boundary</div>
+                <div class="layer-sub">Private typed ops, <code>@repr(C)</code> layouts, exact export names</div>
+              </div>
+              <span class="layer-pill">208 exports</span>
+            </button>
+
+            <button class="layer-btn" type="button" role="tab" aria-selected="false" data-layer="0">
+              <div>
+                <div class="layer-num">Layer 0 &middot; Native Silicon</div>
+                <div class="layer-title"><code>nvcuda.dll</code> 13.0 + CUDA 12.9 Wheels</div>
+                <div class="layer-sub">Driver 582.66 &rarr; GeForce GTX 1060 6 GB (Pascal sm_61)</div>
+              </div>
+              <span class="layer-pill">sm_61 live</span>
+            </button>
+          </div>
+
+          <div class="layer-detail-panel" id="layer-detail-panel" role="tabpanel" aria-live="polite"></div>
+        </div>
+
+        <!-- ADR 0007 Pascal Dual-Baseline Band -->
+        <div class="pascal-band">
+          <div>
+            <h3>ADR 0007 &mdash; The Pascal Hybrid Dual-Baseline</h3>
+            <p>
+              CUDA 13 compute libraries dropped Pascal (<code>sm_61</code>) support, even though Windows display driver <code>582.66</code> exposes the full CUDA 13.0 driver ABI (717 <code>cu*</code> exports). Because Blood CUDA resolves DLLs dynamically instead of linking a single Toolkit at build time, the core driver layer tracks <strong>CUDA 13.0</strong> while compute wrappers bind the <strong>CUDA 12.9</strong> wheel line — preserving full GTX 1060 execution without locking out modern drivers.
+            </p>
+          </div>
+          <div class="pascal-split-pills">
+            <div class="pascal-pill"><span>Driver Core (<code>cuda</code>)</span><strong>CUDA 13.0 &middot; nvcuda.dll</strong></div>
+            <div class="pascal-pill"><span>Compute Libs (5 pkgs)</span><strong>CUDA 12.9 &middot; sm_61+ wheels</strong></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== LAB 3: SIMT CALCULATOR & 6-EXAMPLE CODE EXPLORER ==================== -->
+    <section class="section" id="simt-code">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <div class="section-kicker is-cuda">
+              <span class="dot" aria-hidden="true"></span>
+              <span>Interactive Lab 03 &middot; Three-Path Kernels &amp; SIMT Execution</span>
+            </div>
+            <h2 class="section-title">SIMT Grid / Warp Calculator &amp; Verified Blood Code</h2>
+            <p class="section-lead">
+              Blood has no GPU machine-code backend (<code>ADR 0003</code>). Instead, kernels enter through <strong>three paths</strong> — raw PTX ISA, runtime-compiled CUDA C (<code>cuda.nvrtc</code>), or LLVM NVVM IR 2.0 (<code>cuda.nvvm</code>) — all JIT-compiled by the driver into 32-thread <strong>SIMT warps</strong>.
+            </p>
+          </div>
+          <a class="adr-ref" href="https://github.com/Luciftias/blood-cuda/blob/main/docs/decisions/0003-kernel-authoring.md" target="_blank" rel="noopener noreferrer">
+            ADR 0003 &nearr;
+          </a>
+        </div>
+
+        <!-- Pipeline Visual + 3 Input Paths -->
+        <div class="pipeline-intro-grid">
+          <figure class="figure-plate" style="margin-bottom: 0;">
+            <div class="figure-plate-head">
+              <span>FIG. B &mdash; THREE-PATH KERNEL COMPILATION TO SIMT WARPS</span>
+              <span>Driver JIT &rarr; sm_61 SASS</span>
+            </div>
+            <img class="figure-plate-img" src="assets/kernel-pipeline.jpg" alt="PTX ISA, CUDA C, and NVVM IR converging into Driver JIT and SIMT Warps" width="1344" height="600" />
+          </figure>
+
+          <div class="pipeline-paths">
+            <div class="path-card">
+              <div class="path-card-head">
+                <span>1. Raw PTX ISA</span>
+                <span style="color: var(--crimson-soft);"><code>cuda</code></span>
+              </div>
+              <p>Zero extra DLLs. Embed PTX 6.1+ text directly and pass to <code>Module.from_ptx(d, src)</code> for immediate driver JIT.</p>
+            </div>
+            <div class="path-card is-amber">
+              <div class="path-card-head">
+                <span>2. Runtime CUDA C</span>
+                <span style="color: var(--amber-soft);"><code>cuda.nvrtc</code></span>
+              </div>
+              <p>Compile <code>extern "C" __global__</code> CUDA C to <code>compute_61</code> PTX or cubin at run time with <code>nvrtc64_120_0.dll</code>.</p>
+            </div>
+            <div class="path-card is-cyan">
+              <div class="path-card-head">
+                <span>3. NVVM IR 2.0</span>
+                <span style="color: var(--cyan);"><code>cuda.nvvm</code></span>
+              </div>
+              <p>Feed LLVM-derived NVVM IR 2.0 with <code>!nvvm.annotations</code> to <code>nvvm64_40_0.dll</code> for optimized PTX emission.</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Interactive SIMT Launch Calculator -->
+        <div class="instrument-chassis">
+          <div class="chassis-bar">
+            <div class="chassis-title">
+              <span>SIMT LAUNCH GEOMETRY CALCULATOR // <code>Grid.x(G_x)</code> &times; <code>Block.x(D_x)</code></span>
+              <span class="chassis-badge">Warp Width = 32 lanes</span>
+            </div>
+            <div class="control-group" aria-label="Problem size presets">
+              <button class="ctrl-btn" type="button" data-simt-n="8">N = 8 (nvvm)</button>
+              <button class="ctrl-btn" type="button" data-simt-n="256">N = 256 (nvrtc)</button>
+              <button class="ctrl-btn is-cuda is-active" type="button" data-simt-n="1000">N = 1,000 (tail demo)</button>
+              <button class="ctrl-btn" type="button" data-simt-n="1024">N = 1,024 (add)</button>
+              <button class="ctrl-btn" type="button" data-simt-n="4096">N = 4,096 (gemm)</button>
+              <button class="ctrl-btn" type="button" data-simt-n="65536">N = 65,536</button>
+            </div>
+          </div>
+
+          <div class="chassis-body">
+            <div class="simt-layout">
+              <div class="simt-controls">
+                <div>
+                  <label class="field-label" for="simt-n-slider">
+                    <span>Problem Size <code>N</code> (elements)</span>
+                    <strong id="simt-n-display">1,000</strong>
+                  </label>
+                  <div class="simt-range-row">
+                    <input class="osc-slider" id="simt-n-slider" type="range" min="1" max="65536" value="1000" />
+                    <input class="osc-num-input" id="simt-n-input" type="number" min="1" max="65536" value="1000" aria-label="Exact problem size N" />
+                  </div>
+                </div>
+
+                <div>
+                  <div class="field-label">
+                    <span>Threads per Block <code>D_x</code> (1 &le; D_x &le; 1024)</span>
+                    <strong id="simt-dx-display">256</strong>
+                  </div>
+                  <div class="control-group" role="group" aria-label="Threads per block selector">
+                    <button class="ctrl-btn" type="button" data-simt-dx="32">32</button>
+                    <button class="ctrl-btn" type="button" data-simt-dx="64">64</button>
+                    <button class="ctrl-btn" type="button" data-simt-dx="128">128</button>
+                    <button class="ctrl-btn is-cuda is-active" type="button" data-simt-dx="256">256</button>
+                    <button class="ctrl-btn" type="button" data-simt-dx="512">512</button>
+                    <button class="ctrl-btn" type="button" data-simt-dx="1024">1024</button>
+                  </div>
+                </div>
+
+                <div class="simt-metrics" aria-live="polite">
+                  <div class="simt-metric-box is-cuda">
+                    <div class="simt-metric-label">Grid Blocks (<span class="math-keep-case">G<sub>x</sub></span>)</div>
+                    <div class="simt-metric-val" id="simt-gx">4</div>
+                    <div class="simt-metric-formula">&lceil;N / D<sub>x</sub>&rceil; = &lfloor;(N + D<sub>x</sub> &minus; 1) / D<sub>x</sub>&rfloor;</div>
+                  </div>
+                  <div class="simt-metric-box is-cyan">
+                    <div class="simt-metric-label">Warps / Block (<span class="math-keep-case">W</span>)</div>
+                    <div class="simt-metric-val" id="simt-warps">8</div>
+                    <div class="simt-metric-formula">&lceil;D<sub>x</sub> / 32&rceil; (32 lanes/warp)</div>
+                  </div>
+                  <div class="simt-metric-box">
+                    <div class="simt-metric-label">Total Launched Threads</div>
+                    <div class="simt-metric-val" id="simt-total">1,024</div>
+                    <div class="simt-metric-formula">G<sub>x</sub> &middot; D<sub>x</sub> (i = b<sub>x</sub>&middot;D<sub>x</sub> + t<sub>x</sub>)</div>
+                  </div>
+                  <div class="simt-metric-box is-amber">
+                    <div class="simt-metric-label">Masked Tail (<span class="math-keep-case">i &ge; N</span>)</div>
+                    <div class="simt-metric-val" id="simt-tail">24 (97.7%)</div>
+                    <div class="simt-metric-formula">Guard: <code>if (i &lt; n)</code></div>
+                  </div>
+                </div>
+              </div>
+
+              <!-- Final Block Warp Lane Visualization -->
+              <div class="warp-vis-box">
+                <div class="warp-vis-head">
+                  <span style="color: var(--ink-primary); font-weight: 700;" id="warp-vis-title">Final Block b_x = 3 (threads 768..1023)</span>
+                  <div class="warp-legend">
+                    <span><span class="legend-swatch active"></span>Active (i &lt; N)</span>
+                    <span><span class="legend-swatch masked"></span>Masked Tail (i &ge; N)</span>
+                  </div>
+                </div>
+                <div class="warp-rows" id="warp-rows"></div>
+                <div class="warp-vis-foot" id="warp-vis-foot"></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- 6-Example Real Verified Code Explorer -->
+        <div class="instrument-chassis code-explorer">
+          <div class="chassis-bar">
+            <div class="chassis-title">
+              <span>VERIFIED WORKSPACE EXAMPLES // <code>examples/*/main.blood</code></span>
+              <span class="chassis-badge">6 Runnable Apps &middot; Live GTX 1060 Stdout</span>
+            </div>
+            <span class="mono" style="font-size: 0.74rem; color: var(--ink-muted);">All code excerpts verbatim from repository</span>
+          </div>
+
+          <div class="example-tabs" role="tablist" aria-label="Runnable Blood CUDA examples">
+            <button class="example-tab is-active" type="button" role="tab" aria-selected="true" data-example="nvrtc_add">nvrtc_add</button>
+            <button class="example-tab" type="button" role="tab" aria-selected="false" data-example="add_kernel">add_kernel</button>
+            <button class="example-tab" type="button" role="tab" aria-selected="false" data-example="gemm">gemm</button>
+            <button class="example-tab" type="button" role="tab" aria-selected="false" data-example="fft">fft</button>
+            <button class="example-tab" type="button" role="tab" aria-selected="false" data-example="nvvm_scale">nvvm_scale</button>
+            <button class="example-tab" type="button" role="tab" aria-selected="false" data-example="ptx_lex">ptx_lex</button>
+          </div>
+
+          <div class="example-meta-bar">
+            <div class="example-cmd-wrap">
+              <span class="example-cmd" id="example-cmd">blood run nvrtc_add.main</span>
+              <span class="example-pkg-tag" id="example-pkgs">cuda · cuda.nvrtc</span>
+              <a class="adr-ref" id="example-source-link" href="https://github.com/Luciftias/blood-cuda/blob/main/examples/nvrtc_add/main.blood" target="_blank" rel="noopener noreferrer">View Full File &nearr;</a>
+            </div>
+            <button class="copy-btn" id="copy-example-btn" type="button">Copy Code</button>
+          </div>
+
+          <div class="example-code-wrap">
+            <div class="code-lines" id="example-code-lines"></div>
+          </div>
+
+          <div class="example-stdout-bar">
+            <div>
+              <span class="stdout-label">GTX 1060 sm_61 stdout</span>
+              <span class="stdout-text" id="example-stdout">nvrtc_add: NVRTC 12.9 compiled vadd -&gt; PTX, 256 elements -- OK</span>
+            </div>
+            <span class="mono" style="font-size: 0.72rem; color: var(--ink-muted);" id="example-note">Runtime CUDA C &rarr; PTX &rarr; Driver Launch</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== PACKAGES MATRIX ==================== -->
+    <section class="section" id="packages">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <div class="section-kicker">
+              <span class="dot" aria-hidden="true"></span>
+              <span>Workspace Package Matrix &middot; ADR 0004</span>
+            </div>
+            <h2 class="section-title">One Package per DLL Family, Zero Capabilities</h2>
+            <p class="section-lead">
+              Every library workspace member declares <code>caps: []</code> and an exact <code>ffi.symbols</code> allowlist — no ambient filesystem, network, or process access inside bindings.
+            </p>
+          </div>
+          <a class="adr-ref" href="https://github.com/Luciftias/blood-cuda/blob/main/docs/parity.md" target="_blank" rel="noopener noreferrer">
+            Full Parity Matrix &nearr;
+          </a>
+        </div>
+
+        <div class="filter-bar">
+          <div class="control-group" role="group" aria-label="Filter workspace packages">
+            <button class="ctrl-btn is-active" type="button" data-pkg-filter="all">All (11)</button>
+            <button class="ctrl-btn" type="button" data-pkg-filter="implemented">Implemented (7)</button>
+            <button class="ctrl-btn" type="button" data-pkg-filter="example">Examples Bundle (1)</button>
+            <button class="ctrl-btn" type="button" data-pkg-filter="roadmap">Planned / Deferred (3)</button>
+          </div>
+          <span class="mono" id="pkg-count-label" style="font-size: 0.78rem; color: var(--ink-secondary);">Showing 11 entries</span>
+        </div>
+
+        <div class="comparison-wrap" style="margin-top: 0;">
+          <div class="table-scroll">
+            <table class="data-table" id="packages-table">
+              <thead>
+                <tr>
+                  <th scope="col">Package</th>
+                  <th scope="col">Status</th>
+                  <th scope="col">Runtime DLL</th>
+                  <th scope="col" class="num-cell">Exports</th>
+                  <th scope="col" class="num-cell">Blood LOC</th>
+                  <th scope="col" class="num-cell">Live Tests</th>
+                  <th scope="col">Upstream Mapping &amp; Scope</th>
+                </tr>
+              </thead>
+              <tbody id="packages-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== BENCHMARKS, TELEMETRY, ROADMAP & GAPS ==================== -->
+    <section class="section" id="benchmarks">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <div class="section-kicker is-cuda">
+              <span class="dot" aria-hidden="true"></span>
+              <span>Quantitative Telemetry &amp; Hardware Verification</span>
+            </div>
+            <h2 class="section-title">IEEE-754 Numerical Proofs, Roadmap &amp; Honest Gaps</h2>
+            <p class="section-lead">
+              Every numerical test validates GPU silicon output against 64-bit CPU references, and every driver quirk encountered on Windows 10 WDDM / GTX 1060 (<code>sm_61</code>, Driver <code>582.66</code>) is asserted in live tests and documented openly.
+            </p>
+          </div>
+          <a class="adr-ref" href="https://github.com/Luciftias/blood-cuda/blob/main/docs/milestones.md" target="_blank" rel="noopener noreferrer">
+            Milestones M0&ndash;M10 &nearr;
+          </a>
+        </div>
+
+        <div class="telemetry-section-grid">
+          <figure class="figure-plate" style="margin-bottom: 0;">
+            <div class="figure-plate-head">
+              <span>FIG. 1 &mdash; WORKSPACE TELEMETRY, SYMBOL COVERAGE (114.9% OF CUST) &amp; IEEE-754 ERROR BOUNDS</span>
+              <button class="ctrl-btn" id="open-telemetry-modal-btn" type="button" aria-label="Inspect full-size telemetry vector diagram">Inspect Full-Size SVG &#x2922;</button>
+            </div>
+            <button class="svg-zoom-trigger" id="open-telemetry-modal" type="button" aria-label="Expand telemetry charts vector diagram">
+              <img src="assets/telemetry-charts.svg" alt="Figure 1 — Blood CUDA Source Distribution, Runtime-Resolved DLL Exports, and IEEE-754 Numerical Verification" width="1080" height="520" />
+            </button>
+          </figure>
+
+          <!-- 3 Precision & Memory Proof Panels -->
+          <div class="proof-trio">
+            <article class="proof-panel">
+              <span class="proof-kicker">cuBLAS 12.9 &middot; 64&times;64 f32 GEMM</span>
+              <div class="proof-headline">max |&Delta;| = 0.0</div>
+              <p>
+                Column-major matrix multiplication on exact integer inputs (every entry &le; 1,536 &lt; 2<sup>24</sup>) matches the 64-bit CPU reference bit-for-bit; transposed 16&times;16 <code>f64</code> GEMM matches within &le; 10<sup>&minus;9</sup>.
+              </p>
+              <div class="proof-formula-box">
+                <span class="formula-line">||&Ccirc; &minus; C||<sub>max</sub> &le; &gamma;<sub>k</sub> |||A||B|||<sub>max</sub></span>
+                <span class="formula-line">&gamma;<sub>k</sub> = ku / (1 &minus; ku) &nbsp;&middot;&nbsp; exact int &rarr; 0.0</span>
+              </div>
+            </article>
+
+            <article class="proof-panel is-cyan">
+              <span class="proof-kicker">cuFFT 11.4.1 &middot; C2C N=16 f32 vs f64 DFT</span>
+              <div class="proof-headline">9.5965 &times; 10<sup>&minus;7</sup></div>
+              <p>
+                Measured max difference across 16 complex bins sits at <strong>1.0063&times;</strong> the theoretical IEEE-754 binary32 rounding scale <code>N &middot; u<sub>32</sub></code> = 9.5367 &times; 10<sup>&minus;7</sup>; <code>Z2Z</code> (<code>f64</code>, N=8) stays &le; 10<sup>&minus;9</sup>.
+              </p>
+              <div class="proof-formula-box">
+                <span class="formula-line">N &middot; u<sub>32</sub> = 16 &middot; 2<sup>&minus;24</sup> = 9.5367e-7</span>
+                <span class="formula-line">measured / floor = 1.0063&times;</span>
+              </div>
+            </article>
+
+            <article class="proof-panel is-amber">
+              <span class="proof-kicker">cuda.vmm &middot; WDDM D3DKMT Shareable Pages</span>
+              <div class="proof-headline">G = 2 MiB (2<sup>21</sup> B)</div>
+              <p>
+                Separates physical <code>cuMemCreate</code> (<code>WIN32_KMT</code>) from virtual range reservation (<code>cuMemAddressReserve</code>) and <code>cuMemMap</code> page tables — verified live with byte-exact H2D/D2H readback.
+              </p>
+              <div class="proof-formula-box">
+                <span class="formula-line">S<sub>alloc</sub> = &lceil;S<sub>req</sub> / 2,097,152&rceil; &middot; 2,097,152</span>
+                <span class="formula-line">teardown: unmap &rarr; free &rarr; release</span>
+              </div>
+            </article>
+          </div>
+        </div>
+
+        <!-- Milestones Roadmap + Empirical Hardware Findings -->
+        <div class="roadmap-findings-grid">
+          <div>
+            <h3 class="subsection-title">
+              <span>Milestone Roadmap (M0&ndash;M10)</span>
+              <span class="status-chip implemented">9 / 11 Complete</span>
+            </h3>
+            <div class="milestone-list" id="milestone-list"></div>
+          </div>
+
+          <div>
+            <h3 class="subsection-title">
+              <span>Empirical Hardware Findings &amp; Gaps</span>
+              <div class="control-group" style="gap: 6px;">
+                <span class="status-chip planned">Nothing Hidden</span>
+                <button class="ctrl-btn" id="toggle-all-findings" type="button" style="padding: 4px 9px; font-size: 0.72rem;">Expand All</button>
+              </div>
+            </h3>
+            <div class="findings-accordion" id="findings-accordion"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== QUICKSTART & ADRs ==================== -->
+    <section class="section" id="quickstart">
+      <div class="container">
+        <div class="section-header">
+          <div>
+            <div class="section-kicker">
+              <span class="dot" aria-hidden="true"></span>
+              <span>Windows x86-64 Verification &amp; Design Records</span>
+            </div>
+            <h2 class="section-title">Quickstart &amp; Architecture Decision Records</h2>
+            <p class="section-lead">
+              Core <code>cuda</code> loads <code>nvcuda.dll</code> straight from <code>System32</code>. Optional compute libraries check default DLL dirs, then <code>$env:BLOOD_CUDA_LIBS\&lt;lib&gt;-12.9\</code>, then <code>%USERPROFILE%\cuda-libs\&lt;lib&gt;-12.9\</code>.
+            </p>
+          </div>
+          <a class="adr-ref" href="https://github.com/Luciftias/blood-cuda/blob/main/docs/environment.md" target="_blank" rel="noopener noreferrer">
+            Environment Guide &nearr;
+          </a>
+        </div>
+
+        <div class="quickstart-grid">
+          <div>
+            <div class="cmd-card">
+              <div class="cmd-card-head">
+                <span>1. Verify Toolchain &amp; Run Live Suite (PowerShell 5.1)</span>
+                <button class="copy-btn" type="button" data-copy-target="cmd-verify">Copy</button>
+              </div>
+              <pre class="cmd-pre" id="cmd-verify">blood --version
+blood check
+blood lint
+blood test
+blood run nvrtc_add.main</pre>
+              <div class="cmd-note">
+                <strong>PowerShell 5.1 note:</strong> Run commands on separate lines (or join with <code>;</code>) — Windows PowerShell 5.1 does not support <code>&amp;&amp;</code>.
+              </div>
+            </div>
+
+            <div class="cmd-card">
+              <div class="cmd-card-head">
+                <span>2. Point Optional CUDA 12.9 Wheels &amp; Run Examples</span>
+                <button class="copy-btn" type="button" data-copy-target="cmd-wheels">Copy</button>
+              </div>
+              <pre class="cmd-pre" id="cmd-wheels">$env:BLOOD_CUDA_LIBS = "$env:USERPROFILE\cuda-libs"
+blood run add_kernel.main
+blood run gemm.main
+blood run fft.main
+blood run nvvm_scale.main
+blood run ptx_lex.main</pre>
+              <div class="cmd-note">
+                <strong>No GPU on this machine?</strong> <code>blood check</code>, <code>blood lint</code>, <code>cuda.ptx</code> (15 tests), and <code>ptx_lex.main</code> run completely offline without any NVIDIA DLL.
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <h3 class="subsection-title" style="margin-top: 0;">
+              <span>Architecture Decision Records</span>
+              <span class="mono" style="font-size: 0.74rem; color: var(--ink-muted);">ADR 0001 &ndash; 0008</span>
+            </h3>
+            <div class="adr-grid">
+              <a class="adr-link-card" href="https://github.com/Luciftias/blood-cuda/blob/main/docs/decisions/0001-runtime-symbol-loading.md" target="_blank" rel="noopener noreferrer">
+                <span class="adr-num">ADR 0001 &nearr;</span>
+                <span class="adr-title">Runtime Symbol Loading</span>
+                <span class="adr-desc">LoadLibraryExA + GetProcAddress + sealed @indirect ops</span>
+              </a>
+              <a class="adr-link-card" href="https://github.com/Luciftias/blood-cuda/blob/main/docs/decisions/0002-linear-handles.md" target="_blank" rel="noopener noreferrer">
+                <span class="adr-num">ADR 0002 &nearr;</span>
+                <span class="adr-title">Linear Resource Handles</span>
+                <span class="adr-desc">Explicit consuming free/close/release, zero RAII Drop</span>
+              </a>
+              <a class="adr-link-card" href="https://github.com/Luciftias/blood-cuda/blob/main/docs/decisions/0003-kernel-authoring.md" target="_blank" rel="noopener noreferrer">
+                <span class="adr-num">ADR 0003 &nearr;</span>
+                <span class="adr-title">Three-Path Kernel Authoring</span>
+                <span class="adr-desc">PTX ISA, NVRTC CUDA C, and libNVVM IR 2.0</span>
+              </a>
+              <a class="adr-link-card" href="https://github.com/Luciftias/blood-cuda/blob/main/docs/decisions/0004-package-decomposition.md" target="_blank" rel="noopener noreferrer">
+                <span class="adr-num">ADR 0004 &nearr;</span>
+                <span class="adr-title">Package Decomposition</span>
+                <span class="adr-desc">One workspace package per DLL family with caps: []</span>
+              </a>
+              <a class="adr-link-card" href="https://github.com/Luciftias/blood-cuda/blob/main/docs/decisions/0005-error-model.md" target="_blank" rel="noopener noreferrer">
+                <span class="adr-num">ADR 0005 &nearr;</span>
+                <span class="adr-title">Explicit Error Model</span>
+                <span class="adr-desc">fails { Error } preserving exact CUresult / status codes</span>
+              </a>
+              <a class="adr-link-card" href="https://github.com/Luciftias/blood-cuda/blob/main/docs/decisions/0006-driver-handle-and-codegen.md" target="_blank" rel="noopener noreferrer">
+                <span class="adr-num">ADR 0006 &nearr;</span>
+                <span class="adr-title">Driver Handle &amp; Codegen</span>
+                <span class="adr-desc">Linear Driver threaded as arg 1; per-symbol typed ops</span>
+              </a>
+              <a class="adr-link-card" href="https://github.com/Luciftias/blood-cuda/blob/main/docs/decisions/0007-pascal-library-baseline.md" target="_blank" rel="noopener noreferrer">
+                <span class="adr-num">ADR 0007 &nearr;</span>
+                <span class="adr-title">Pascal Hybrid Baseline</span>
+                <span class="adr-desc">CUDA 13.0 driver + CUDA 12.9 wheels; cuda.nvptx deferred</span>
+              </a>
+              <a class="adr-link-card" href="https://github.com/Luciftias/blood-cuda/blob/main/docs/decisions/0008-kernel-params.md" target="_blank" rel="noopener noreferrer">
+                <span class="adr-num">ADR 0008 &nearr;</span>
+                <span class="adr-title">Pinned KernelParams Arena</span>
+                <span class="adr-desc">4,096 B page-locked arena launching without &amp;x</span>
+              </a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- ==================== FOOTER ==================== -->
+  <footer class="site-footer">
+    <div class="container">
+      <div class="footer-top">
+        <div class="brand">
+          <img class="brand-logo" src="assets/logo.jpg" alt="Blood CUDA emblem" width="28" height="28" />
+          <span class="brand-name">Blood CUDA</span>
+          <span class="version-pill">v0.1.0</span>
+        </div>
+
+        <nav class="footer-links" aria-label="Footer links">
+          <a href="https://github.com/Luciftias/blood-cuda" target="_blank" rel="noopener noreferrer">GitHub Repo</a>
+          <a href="https://github.com/Luciftias/blood-cuda/releases/tag/v0.1.0" target="_blank" rel="noopener noreferrer">Release v0.1.0</a>
+          <a href="https://github.com/Luciftias/blood-cuda/blob/main/CONTRIBUTING.md" target="_blank" rel="noopener noreferrer">CONTRIBUTING.md</a>
+          <a href="https://github.com/Luciftias/blood-cuda/blob/main/CONTRIBUTORS.md" target="_blank" rel="noopener noreferrer">CONTRIBUTORS.md</a>
+          <a href="https://github.com/Luciftias/blood-cuda/blob/main/LICENSE-MIT" target="_blank" rel="noopener noreferrer">LICENSE-MIT</a>
+          <a href="https://github.com/Luciftias/blood-cuda/blob/main/LICENSE-APACHE" target="_blank" rel="noopener noreferrer">LICENSE-APACHE</a>
+        </nav>
+      </div>
+
+      <p class="footer-disclaimer">
+        <strong>Independent Open-Source Project &amp; Trademark Notice:</strong> Dual-licensed under MIT or Apache-2.0. Blood CUDA is an independent rewrite in Blood and is <strong>not</strong> affiliated with, endorsed by, sponsored by, or officially connected to NVIDIA Corporation, the Blood language project, or the Rust-GPU / <code>rust-cuda</code> maintainers. <em>NVIDIA</em>, <em>CUDA</em>, <em>cuBLAS</em>, <em>cuFFT</em>, <em>cuDNN</em>, <em>NVRTC</em>, <em>NVVM</em>, <em>PTX</em>, <em>OptiX</em>, <em>GeForce</em>, and <em>Pascal</em> are trademarks or registered trademarks of NVIDIA Corporation. This repository distributes zero NVIDIA proprietary binaries, DLLs, headers, or SDK installers; provided &ldquo;AS IS&rdquo; without warranty.
+      </p>
+    </div>
+  </footer>
+
+  <!-- Full-Size Telemetry SVG Lightbox Modal -->
+  <div class="modal-backdrop is-hidden" id="telemetry-modal" role="dialog" aria-modal="true" aria-labelledby="telemetry-modal-title">
+    <div class="modal-dialog">
+      <div class="modal-head">
+        <span id="telemetry-modal-title">FIG. 1 &mdash; BLOOD CUDA WORKSPACE TELEMETRY &amp; IEEE-754 VERIFICATION (VECTOR)</span>
+        <button class="ctrl-btn" id="close-telemetry-modal" type="button" aria-label="Close telemetry lightbox">Close (Esc)</button>
+      </div>
+      <div class="modal-body">
+        <img src="assets/telemetry-charts.svg" alt="Full-size Figure 1 — Blood CUDA Telemetry, Symbol Coverage, and IEEE-754 Verification" width="1080" height="520" />
+      </div>
+    </div>
+  </div>
+</body>
+</html>
