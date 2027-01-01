@@ -1,0 +1,51 @@
+name: Blood CUDA checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    name: Windows x64 · no GPU
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      BLOOD_NO_VERDICT_CACHE: '1'
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Blood 0.0.28
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP 'blood.zip'
+          $dest = Join-Path $env:RUNNER_TEMP 'blood'
+          $url = 'https://github.com/anomalyco/blood/releases/download/v0.0.28/blood-0.0.28-windows-x86_64.zip'
+          Invoke-WebRequest -Uri $url -OutFile $archive
+          $digest = '096ab95093b94792736121437f43f5eed7a240d14030196c126db79dd1f6aa0b'
+          if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $digest) {
+            throw 'Unexpected Blood archive digest'
+          }
+          [IO.Compression.ZipFile]::ExtractToDirectory($archive, $dest)
+          $bin = (Get-ChildItem -LiteralPath $dest -Recurse -Filter 'blood.exe' -File | Select-Object -First 1).DirectoryName
+          if (!$bin) { throw 'Missing blood.exe' }
+          $bin | Out-File -FilePath $env:GITHUB_PATH -Append -Encoding utf8
+      - name: Check workspace
+        run: blood check
+      - name: Lint workspace
+        run: blood lint
+      - name: Reproduce bindings from checked-in inputs
+        run: blood run gen_cuda_bindings.main -- --check
+      - name: Verify rejected programs
+        run: ./tools/check_safety.ps1
+      - name: Run portable CUDA tests
+        run: blood test -k 'T0:' cuda
+      - name: Run PTX lexer tests
+        run: blood test cuda.ptx
