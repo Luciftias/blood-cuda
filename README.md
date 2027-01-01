@@ -567,6 +567,8 @@ blood run nvrtc_add.main      # Compile CUDA C at run time & launch on GPU
 | [docs/environment.md](docs/environment.md) | Machine state, GPU probes, Windows toolchain bootstrap, CUDA 12.9 wheel extraction guide |
 | [docs/glossary.md](docs/glossary.md) | CUDA and Blood FFI terminology |
 | [examples/README.md](examples/README.md) | Guide to all six runnable example packages and DLL prerequisites |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | Contributor workflow, open areas, repository invariants, and PR checklist |
+| [CONTRIBUTORS.md](CONTRIBUTORS.md) | Project maintainer, contributors, and upstream acknowledgments |
 | [docs/reference/](docs/reference/) | Raw `nvcuda.dll` exports (717), `cust` symbol set (114), `CUresult` codes, [PTX JIT probe log](docs/reference/probes/2026-12-31-ptx-jit-launch.md) |
 
 <details>
@@ -610,7 +612,7 @@ Blood CUDA is dual-licensed under either of the following, at your option:
 - **[MIT License](LICENSE-MIT)** ([`LICENSE-MIT`](LICENSE-MIT))
 - **[Apache License, Version 2.0](LICENSE-APACHE)** ([`LICENSE-APACHE`](LICENSE-APACHE))
 
-Unless explicitly stated otherwise, any contribution intentionally submitted for inclusion in this repository shall be dual-licensed as above, without any additional terms or conditions.
+Unless explicitly stated otherwise, any contribution intentionally submitted for inclusion in this repository shall be dual-licensed as above, without any additional terms or conditions. See [CONTRIBUTING.md](CONTRIBUTING.md) and [CONTRIBUTORS.md](CONTRIBUTORS.md).
 
 Blood CUDA is an independent rewrite in Blood. Public ABI constants, struct layouts, and API shapes derive from NVIDIA's published CUDA headers/documentation and from [rust-cuda](https://github.com/Rust-GPU/rust-cuda) (`MIT OR Apache-2.0`). Test fixtures derived from `rust-cuda` (`cuda/fixtures/add.ptx`) retain their original dual license.
 
