@@ -20,7 +20,7 @@ package; other workspace members appear when their milestone starts.
 | M7 | `cuda.cudnn` (7a–7g) — constrained by the Pascal/cuDNN gap | ☐ |
 | M8 | `cuda.nvvm` *(nvPTXCompiler wrapper deferred — no Windows DLL)* | ✅ 2026-12-31 — `NvvmLib`/`Program` (11 exports), `nvvmVersion` 2.0, `nvvmIRVersion` 2.0/3.2, hand-written NVVM IR 2.0 `dscale` → PTX for `compute_61` → launched on the GTX 1060; invalid option 7, missing `!nvvmir.version` → `CompileFailed` |
 | M9 | `cuda.optix` (host bindings; OptiX 7.x/8.x API) | ☐ |
-| M10 | Docs, examples, parity matrix | ☐ |
+| M10 | Docs, examples, parity matrix | ✅ 2026-12-31 — 6 examples under `examples/` (`blood run <name>.main`, all OK on the GTX 1060), `docs/parity.md` (crate + item matrix with test evidence, gaps ledger), `docs/testing.md` + fixtures README brought in line with the code |
 
 ---
 
@@ -564,3 +564,53 @@ result constants. `workspace.blood` gained `cuda.nvvm`. Tests: 4 → nvvm 4, wor
   name that proves it. (`cuda.nvptx` = deferred; `rustc_codegen_nvvm`/`cuda_std`/`gpu_rand`/
   `optix_device`/`cuda_builder` = not portable.)
 - README status table updated; every `docs/*.md` reviewed for drift.
+
+### M10 as-built notes (2026-12-31)
+
+Done: `examples/` (6 packages, workspace members via `examples/*`), `docs/parity.md`,
+`examples/README.md`, and a drift pass over `docs/testing.md` + `cuda/fixtures/README.md`.
+
+- **Examples** — each a package (`package.blood` with `entry: "<name>.main"`, `deps`, `ffi`
+  symbols) plus `main.blood`; all check, lint and run on the GTX 1060 (`blood run <name>.main`):
+
+  | example | output |
+  |---|---|
+  | `add_kernel` (`cuda`) | `add_kernel: 1024 elements, out[i] == x[i] + y[i] -- OK` |
+  | `nvrtc_add` (`cuda`, `cuda.nvrtc`) | `nvrtc_add: NVRTC 12.9 compiled vadd -> PTX, 256 elements -- OK` |
+  | `gemm` (`cuda`, `cuda.blas`) | `gemm: 64x64 f32 cuBLAS gemm vs CPU reference, max \|diff\| = 0.0 -- OK` |
+  | `fft` (`cuda`, `cuda.fft`) | `fft: C2C n=16 f32 vs naive DFT, max \|diff\| = 9.596490713192907e-7 -- OK` |
+  | `nvvm_scale` (`cuda`, `cuda.nvvm`) | `nvvm_scale: NVVM 2.0 compiled dscale -> PTX (sm_61), 8 elements -- OK` |
+  | `ptx_lex` (`cuda.ptx`, no DLL, no GPU) | `ptx_lex: 46 tokens, 9 directives, 4 instructions, first kind TokenKind.Directive -- OK` |
+
+  Each `main` prints `skipped (...)` when its DLL/driver is missing (no trap). `conv` (cuDNN) from
+  the plan is not written — `cuda.cudnn` is M7.
+- **`docs/parity.md`** — rust-cuda's 20 crate directories → Blood targets with status
+  (ported / replaced / deferred / not portable) and the test names; a `cust` → `cuda` item table
+  (40+ rows: context, primary/legacy, module, function, streams + attributes + mem ops +
+  callback, events, memory, link, graph, arrays, texture/surface, external memory/semaphores,
+  VMM, errors); `blastoff` → `cuda.blas`, `ptx` → `cuda.ptx`, `nvvm` → `cuda.nvvm`; sys-layer
+  export counts (131 / 26 / 21 / 8 / 11 / 11); the 6 examples; and a **gaps ledger** (cuDNN,
+  OptiX, nvptx/ptxas, `cuda.ptx` parser, HtoA/AtoH, 64-bit stream mem ops, external-semaphore live
+  path, `cudaMemPrefetchAsync` 101, cublasLt, cuFFT `planMany`, libdevice helper, runtime
+  `cudaMallocHost`/`cudaLaunchKernel`, …).
+- **Drift fixed in `docs/testing.md`**: it still listed fixture files that were never committed
+  (`add.cubin`, `add_sm61.cubin`, `vec_add.cu`, `struct_arg.ptx`) — the Fixtures section now lists
+  the four PTX files that exist and says the tests embed them as string constants (no filesystem
+  reads); "Locating DLLs" now describes the actual mechanism (plain-name `open()` then the
+  hard-coded `cuda-libs\<lib>-12.9\` fallback via `open_path`, no env-var lookup); tolerances
+  updated to the ones the tests assert; the compile-fail section replaced with the diagnostics
+  actually observed (`linear_not_consumed`, `extern_signature`, `large_copy_struct`,
+  `unmarked_copy`); `add_sm61.cubin` noted as buildable now (`ptxas.exe` 12.9 extracted) but still
+  unbuilt.
+- **`cuda/fixtures/README.md`**: "Both were verified" → "The first two … verified" (4 fixtures
+  now); the `add_sm61.cubin` note points at `cuda-libs\ptxas-12.9\ptxas.exe`.
+- **README**: "Planned workspace" → "Workspace" (all packages + `examples/*`, M7/M9 marked not
+  started), new "Examples" section, `docs/parity.md` and `examples/` rows in the Documentation
+  table, quickstart heading no longer says "not yet exercised".
+- **Blood notes**: an example `main` that `fails { std.sys.IoError }` cannot `?` a library's own
+  error type, so each example keeps a `priv fn run()` in the library's error domain (returning a
+  mismatch count / max diff, `-1.0` on refusal) and `main` catches it with
+  `catch { e => { …write…; return } }`; failing destructors (`BlasContext.destroy`,
+  `FftPlan.destroy`) are wrapped in a `needs`-carrying `close_*` helper that swallows the status
+  so `defer close_ctx(l, move c)` satisfies the linear check. A `fn` returning a value with
+  `needs`/`fails` is written `-> T needs { … } fails { … } {` (return type first).

@@ -1,0 +1,109 @@
+/// `nvrtc_add` — compile CUDA C at run time with NVRTC 12.9 and launch the PTX through the
+/// `cuda` driver layer: `c[i] = a[i] + b[i]` on the GTX 1060.
+///
+/// Run from the workspace root: `blood run nvrtc_add.main`
+namespace nvrtc_add;
+
+/// CUDA C source compiled at run time (`--gpu-architecture=compute_61`).
+priv const VADD_CU: str = """
+extern "C" __global__ void vadd(const float* a, const float* b, float* c, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) {
+        c[i] = a[i] + b[i];
+    }
+}
+"""
+
+/// `NvrtcLib.open()` (PATH search), falling back to the CUDA 12.9 wheel folder on this machine.
+priv fn open_nvrtc() -> cuda.nvrtc.NvrtcLib needs { cuda.nvrtc.WinKernel } fails { cuda.nvrtc.NvrtcError } {
+    cuda.nvrtc.NvrtcLib.open() catch { _ => {
+        cuda.nvrtc.NvrtcLib.open_path(
+            c"C:\cuda-libs\\nvrtc-12.9\\nvrtc64_120_0.dll",
+            c"C:\cuda-libs\\nvrtc-12.9\\nvrtc-builtins64_129.dll",
+        )?
+    } }
+}
+
+/// Launches `vadd` from the PTX; the result is the number of mismatching elements.
+priv fn run(ptx: str) -> u64 needs { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } fails { cuda.error.Error } {
+    let d = cuda.sys.Driver.open()?
+    defer cuda.sys.Driver.close(move d)
+    cuda.init(d)?
+    let dev = cuda.device.Device.get(d, 0u64)?
+    let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+    let pref = cuda.context.PrimaryCtx.context(pctx)
+    defer cuda.context.PrimaryCtx.release(d, move pctx)?
+    cuda.context.Context.set_current(d, pref)?
+
+    let m = cuda.module.Module.from_ptx(d, ptx)?
+    defer cuda.module.Module.unload(d, move m)?
+    let f = cuda.module.Module.function(d, m, c"vadd")?
+
+    let n: u64 = 256u64
+    let xs: Vec<f32> = Vec.with_capacity(n)
+    let ys: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        xs.push((i % 13u64).to_f32())
+        ys.push(((i * 7u64) % 5u64).to_f32())
+    }
+    let bx = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+    defer cuda.memory.DeviceBuffer.free(d, move bx)?
+    let by = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+    defer cuda.memory.DeviceBuffer.free(d, move by)?
+    let bo = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+    defer cuda.memory.DeviceBuffer.free(d, move bo)?
+    cuda.memory.copy_htod_f32(d, bx.ptr(), xs.view_of())?
+    cuda.memory.copy_htod_f32(d, by.ptr(), ys.view_of())?
+
+    let params = cuda.function.KernelParams.new(d)?
+    defer cuda.function.KernelParams.close(d, move params)?
+    cuda.function.KernelParams.push_device_ptr(mut params, bx.ptr())?
+    cuda.function.KernelParams.push_device_ptr(mut params, by.ptr())?
+    cuda.function.KernelParams.push_device_ptr(mut params, bo.ptr())?
+    cuda.function.KernelParams.push_u32(mut params, n.to_u32())?
+
+    cuda.function.Function.launch(d, f, cuda.function.Grid.x(2u32), cuda.function.Block.x(128u32),
+        0u32, .None, params)?
+    cuda.context.Context.synchronize(d)?
+
+    let got: Vec<f32> = Vec.filled(n, 0.0f32)
+    cuda.memory.copy_dtoh_f32(d, bo.ptr(), mut got.items.slice_mut(0u64, n))?
+    let bad: u64 = 0u64
+    for i in 0..n {
+        if got[i] != xs[i] + ys[i] { bad += 1u64 }
+    }
+    bad
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    provide {
+        std.Unsafe,
+        cuda.nvrtc.WinKernel, cuda.nvrtc.NvrtcCall,
+        cuda.sys.WinKernel, cuda.sys.CuCall,
+    } {
+        let l = open_nvrtc() catch { e => {
+            std.sys.Stdio.write_out("nvrtc_add: skipped (${e})\n")?
+            return
+        } }
+        defer cuda.nvrtc.NvrtcLib.close(move l)
+
+        let v = cuda.nvrtc.NvrtcLib.version(l) catch { e => {
+            std.sys.Stdio.write_out("nvrtc_add: version failed (${e})\n")?
+            return
+        } }
+        let opts: Vec<std.ffi.CStr> = [c"--gpu-architecture=compute_61"]
+        let ptx = cuda.nvrtc.NvrtcLib.compile_to_ptx(l, VADD_CU, c"vadd.cu", opts.view_of()) catch { e => {
+            std.sys.Stdio.write_out("nvrtc_add: compile failed (${e})\n")?
+            return
+        } }
+        let bad = run(ptx) catch { e => {
+            std.sys.Stdio.write_out("nvrtc_add: launch failed (${e})\n")?
+            return
+        } }
+        if bad == 0u64 {
+            std.sys.Stdio.write_out("nvrtc_add: NVRTC ${v.major}.${v.minor} compiled vadd -> PTX, 256 elements -- OK\n")?
+        } else {
+            std.sys.Stdio.write_out("nvrtc_add: ${bad} mismatches\n")?
+        }
+    }
+}

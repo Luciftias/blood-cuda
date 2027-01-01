@@ -1,0 +1,9 @@
+/// `gemm` — Blood CUDA example (run: `blood run gemm.main` from the workspace root).
+Package {
+    name: "gemm"
+    entry: "gemm.main"
+    deps: [Dep { name: "cuda", allow_ffi: true }, Dep { name: "cuda.blas", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["@indirect", "LoadLibraryExA", "GetProcAddress", "FreeLibrary"]
+    }
+}

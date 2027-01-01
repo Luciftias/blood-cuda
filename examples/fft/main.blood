@@ -1,0 +1,115 @@
+/// `fft` — cuFFT 11.4.1: a 1-D complex FFT (n = 16, f32 interleaved pairs) compared with a
+/// naive DFT computed on the host.
+///
+/// Run from the workspace root: `blood run fft.main`
+namespace fft;
+
+/// `FftLib.open()` (PATH search), falling back to the CUDA 12.9 cuFFT wheel folder.
+priv fn open_fft() -> cuda.fft.FftLib needs { cuda.fft.WinKernel } fails { cuda.fft.FftError } {
+    cuda.fft.FftLib.open() catch { _ => {
+        cuda.fft.FftLib.open_path(c"C:\cuda-libs\\cufft-12.9\\cufft64_11.dll")?
+    } }
+}
+
+/// Destroys the plan without failing (status swallowed): for `defer`.
+priv fn close_plan(l: cuda.fft.FftLib, move p: cuda.fft.FftPlan) needs { cuda.fft.FftCall } {
+    let ignored = cuda.fft.FftPlan.destroy(l, move p) catch { e => { let _ = e } }
+    let _ = ignored
+}
+
+/// Naive DFT of n interleaved f64 (re, im) values, forward (e^{-2πikm/n}).
+priv fn naive_dft(x: [f64], n: u64) -> Vec<f64> {
+    let out: Vec<f64> = Vec.with_capacity(2u64 * n)
+    let two_pi: f64 = 6.283185307179586f64
+    for m in 0..n {
+        let re: f64 = 0.0f64
+        let im: f64 = 0.0f64
+        for k in 0..n {
+            let ang: f64 = two_pi * (k.to_f64() * m.to_f64() / n.to_f64())
+            let c: f64 = std.f64.cos(ang)
+            let s: f64 = std.f64.sin(-ang)
+            let xr: f64 = x[k * 2u64]
+            let xi: f64 = x[k * 2u64 + 1u64]
+            re += xr * c - xi * s
+            im += xr * s + xi * c
+        }
+        out.push(re)
+        out.push(im)
+    }
+    out
+}
+
+/// Runs the FFT and compares; the result is the max |cuFFT − DFT|, or −1.0 when cuFFT refuses.
+priv fn run(l: cuda.fft.FftLib) -> f64 needs { std.Unsafe, cuda.fft.FftCall, cuda.sys.WinKernel, cuda.sys.CuCall } fails { cuda.error.Error } {
+    let d = cuda.sys.Driver.open()?
+    defer cuda.sys.Driver.close(move d)
+    cuda.init(d)?
+    let dev = cuda.device.Device.get(d, 0u64)?
+    let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+    let pref = cuda.context.PrimaryCtx.context(pctx)
+    defer cuda.context.PrimaryCtx.release(d, move pctx)?
+    cuda.context.Context.set_current(d, pref)?
+
+    let n: u64 = 16u64
+    let nn: u64 = 2u64 * n
+    let xf: Vec<f32> = Vec.with_capacity(nn)
+    let xd: Vec<f64> = Vec.with_capacity(nn)
+    for k in 0..n {
+        let xr: f32 = ((k * 3u64) % 7u64).to_f32() - 3.0f32
+        let xi: f32 = ((k * 5u64) % 5u64).to_f32() - 2.0f32
+        xf.push(xr)
+        xf.push(xi)
+        xd.push(xr.to_f64())
+        xd.push(xi.to_f64())
+    }
+    let din = cuda.memory.DeviceBuffer.zeroed<f32>(d, nn)?
+    defer cuda.memory.DeviceBuffer.free(d, move din)?
+    let dout = cuda.memory.DeviceBuffer.zeroed<f32>(d, nn)?
+    defer cuda.memory.DeviceBuffer.free(d, move dout)?
+    cuda.memory.copy_htod_f32(d, din.ptr(), xf.view_of())?
+
+    let p = cuda.fft.FftLib.plan_1d(l, n, cuda.fft.CUFFT_C2C, 1u64) catch { e => { let _ = e; return -1.0f64 } }
+    defer close_plan(l, move p)
+    let ex = cuda.fft.FftPlan.exec(l, p, din.ptr(), dout.ptr(), cuda.fft.CUFFT_FORWARD) catch {
+        e => { let _ = e; return -1.0f64 }
+    }
+    let _ = ex
+    cuda.context.Context.synchronize(d)?
+
+    let got: Vec<f32> = Vec.filled(nn, 0.0f32)
+    cuda.memory.copy_dtoh_f32(d, dout.ptr(), mut got.items.slice_mut(0u64, nn))?
+    let want: Vec<f64> = naive_dft(xd.view_of(), n)
+    let maxd: f64 = 0.0f64
+    for i in 0..nn {
+        let diff: f64 = got[i].to_f64() - want[i]
+        let ad: f64 = if diff < 0.0f64 { -diff } else { diff }
+        if ad > maxd { maxd = ad }
+    }
+    maxd
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    provide {
+        std.Unsafe,
+        cuda.fft.WinKernel, cuda.fft.FftCall,
+        cuda.sys.WinKernel, cuda.sys.CuCall,
+    } {
+        let l = open_fft() catch { e => {
+            std.sys.Stdio.write_out("fft: skipped (${e})\n")?
+            return
+        } }
+        defer cuda.fft.FftLib.close(move l)
+
+        let err = run(l) catch { e => {
+            std.sys.Stdio.write_out("fft: run failed (${e})\n")?
+            return
+        } }
+        if err < 0.0f64 {
+            std.sys.Stdio.write_out("fft: cuFFT refused to plan or execute\n")?
+        } else if err <= 1e-3f64 {
+            std.sys.Stdio.write_out("fft: C2C n=16 f32 vs naive DFT, max |diff| = ${err} -- OK\n")?
+        } else {
+            std.sys.Stdio.write_out("fft: max |diff| = ${err} (expected <= 1e-3)\n")?
+        }
+    }
+}

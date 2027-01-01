@@ -1,0 +1,7 @@
+/// `ptx_lex` — Blood CUDA example: lex PTX with the pure-Blood `cuda.ptx` lexer (no DLL, no GPU).
+/// Run from the workspace root: `blood run ptx_lex.main`
+Package {
+    name: "ptx_lex"
+    entry: "ptx_lex.main"
+    deps: [Dep { name: "cuda.ptx" }]
+}

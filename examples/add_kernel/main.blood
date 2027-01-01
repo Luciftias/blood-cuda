@@ -1,0 +1,115 @@
+/// `add_kernel` — the smallest end-to-end CUDA Driver example in Blood: open `nvcuda.dll`, load
+/// the `sum` PTX kernel, launch it on the GPU and verify `out[i] = x[i] + y[i]`.
+///
+/// Run from the workspace root: `blood run add_kernel.main`
+namespace add_kernel;
+
+/// The `sum` kernel (PTX 6.1 / sm_61, the same text as `cuda/fixtures/sum_sm61.ptx`).
+priv const SUM_PTX: str = """
+.version 6.1
+.target sm_61
+.address_size 64
+
+.visible .entry sum(
+    .param .u64 sum_param_0,
+    .param .u64 sum_param_1,
+    .param .u64 sum_param_2,
+    .param .u32 sum_param_3
+)
+{
+    .reg .pred %p<2>;
+    .reg .f32 %f<4>;
+    .reg .b32 %r<6>;
+    .reg .b64 %rd<8>;
+
+    ld.param.u64 %rd1, [sum_param_0];
+    ld.param.u64 %rd2, [sum_param_1];
+    ld.param.u64 %rd3, [sum_param_2];
+    ld.param.u32 %r1, [sum_param_3];
+
+    mov.u32 %r2, %ctaid.x;
+    mov.u32 %r3, %ntid.x;
+    mov.u32 %r4, %tid.x;
+    mad.lo.s32 %r5, %r2, %r3, %r4;
+    setp.ge.s32 %p1, %r5, %r1;
+    @%p1 bra done;
+
+    mul.wide.s32 %rd4, %r5, 4;
+    add.s64 %rd5, %rd1, %rd4;
+    add.s64 %rd6, %rd2, %rd4;
+    add.s64 %rd7, %rd3, %rd4;
+    ld.global.f32 %f1, [%rd5];
+    ld.global.f32 %f2, [%rd6];
+    add.f32 %f3, %f1, %f2;
+    st.global.f32 [%rd7], %f3;
+done:
+    ret;
+}
+"""
+
+/// Runs the demo; the result is the number of mismatching elements.
+priv fn run() -> u64 needs { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } fails { cuda.error.Error } {
+    let d = cuda.sys.Driver.open()?
+    defer cuda.sys.Driver.close(move d)
+    cuda.init(d)?
+    let dev = cuda.device.Device.get(d, 0u64)?
+    let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+    let pref = cuda.context.PrimaryCtx.context(pctx)
+    defer cuda.context.PrimaryCtx.release(d, move pctx)?
+    cuda.context.Context.set_current(d, pref)?
+
+    let m = cuda.module.Module.from_ptx(d, SUM_PTX)?
+    defer cuda.module.Module.unload(d, move m)?
+    let f = cuda.module.Module.function(d, m, c"sum")?
+
+    let n: u64 = 1024u64
+    let xs: Vec<f32> = Vec.with_capacity(n)
+    let ys: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n {
+        xs.push((i % 17u64).to_f32())
+        ys.push(((i * 3u64) % 11u64).to_f32())
+    }
+
+    let bx = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+    defer cuda.memory.DeviceBuffer.free(d, move bx)?
+    let by = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+    defer cuda.memory.DeviceBuffer.free(d, move by)?
+    let bo = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+    defer cuda.memory.DeviceBuffer.free(d, move bo)?
+    cuda.memory.copy_htod_f32(d, bx.ptr(), xs.view_of())?
+    cuda.memory.copy_htod_f32(d, by.ptr(), ys.view_of())?
+
+    let params = cuda.function.KernelParams.new(d)?
+    defer cuda.function.KernelParams.close(d, move params)?
+    cuda.function.KernelParams.push_device_ptr(mut params, bx.ptr())?
+    cuda.function.KernelParams.push_device_ptr(mut params, by.ptr())?
+    cuda.function.KernelParams.push_device_ptr(mut params, bo.ptr())?
+    cuda.function.KernelParams.push_u32(mut params, n.to_u32())?
+
+    cuda.function.Function.launch(d, f, cuda.function.Grid.x(4u32), cuda.function.Block.x(256u32),
+        0u32, .None, params)?
+    cuda.context.Context.synchronize(d)?
+
+    let got: Vec<f32> = Vec.filled(n, 0.0f32)
+    cuda.memory.copy_dtoh_f32(d, bo.ptr(), mut got.items.slice_mut(0u64, n))?
+    let bad: u64 = 0u64
+    for i in 0..n {
+        if got[i] != xs[i] + ys[i] { bad += 1u64 }
+    }
+    bad
+}
+
+/// `main` — prints one result line; a missing driver skips cleanly.
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    provide { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } {
+        let bad = run() catch { e => {
+            std.sys.Stdio.write_out("add_kernel: skipped (${e})\n")?
+            return
+        } }
+        if bad == 0u64 {
+            std.sys.Stdio.write_out("add_kernel: 1024 elements, out[i] == x[i] + y[i] -- OK\n")?
+        } else {
+            std.sys.Stdio.write_out("add_kernel: ${bad} mismatches\n")?
+        }
+    }
+}

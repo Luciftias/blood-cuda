@@ -11,7 +11,7 @@ one test). A test file is its own batch and is skipped by builds. See Blood's
 |---|---|---|---|
 | **T0 — pure** | nothing | everywhere, CI | error/`CUresult` mapping, `std.mem.size_of`/`std.mem.offset_of` asserts, `KernelParams` arena layout, `cuda.ptx` lexer, enum↔int tables, version formatting |
 | **T1 — live driver** | `nvcuda.dll` + NVIDIA GPU | dev machine (GTX 1060) | `cuInit`, device queries, context cycles, alloc/copy, module load, kernel launch, events, streams, graphs, textures |
-| **T2 — live library** | a CUDA **12.9** library DLL (`cudart64_12.dll`, `cublas64_12.dll`, `cudnn64_9.dll`, `nvrtc64_120_0.dll`, `nvvm64_40_0.dll`, ...) | dev machine once obtained | runtime API, BLAS, cuDNN, NVRTC, NVVM |
+| **T2 — live library** | a CUDA **12.9** library DLL (`cudart64_12.dll`, `cublas64_12.dll`, `cufft64_11.dll`, `nvrtc64_120_0.dll`, `nvvm64_40_0.dll`, …) | dev machine — obtained (wheels extracted under `%USERPROFILE%\cuda-libs\`) | runtime API, BLAS, cuFFT, NVRTC, NVVM |
 | **T3 — hardware-specific** | hardware cuDNN 9 supports (CC 7.5+) / OptiX-capable GPU | not available here | cuDNN numerical tests, OptiX runtime. On the GTX 1060 only the documented error/loader paths run |
 
 A milestone's exit criteria (see [milestones.md](milestones.md)) list the live tests it needs.
@@ -39,34 +39,40 @@ test "device name is reported" {
 ## Locating DLLs
 
 - `nvcuda.dll` (and `nvml.dll`): loaded by plain name — `System32` is on the default search path.
-- CUDA libraries installed from pip wheels live inside the wheel's directory; tests load them from
-  there. Two rules:
-  1. `CUDA_DLL_DIR` (or `CUDNN_DLL_DIR`, `NVRTC_DLL_DIR`, `NVVM_DLL_DIR`) environment variable may
-     name the folder; tests read it with `std.sys.Env` (`test_caps` includes `.Env`).
-  2. The absolute path is passed to `LoadLibraryExA` with
-     `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` (`0x1100`), after
-     rejecting `.`/`..` segments — the same rule Blood's `LibllvmOs` uses. (`LoadLibraryExW` + a
-     staged UTF-16 buffer only if a path is non-ASCII.)
+- CUDA libraries from pip wheels are extracted once into `%USERPROFILE%\cuda-libs\<lib>-12.9\`
+  (`cudart-12.9`, `cublas-12.9`, `cufft-12.9`, `nvrtc-12.9`, `nvvm-12.9`, `ptxas-12.9`). Each
+  package's `open()` first tries the plain name (PATH / System32); the tests and examples fall
+  back to the absolute path with `open_path` (`LoadLibraryExA` with
+  `LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_DEFAULT_DIRS` = `0x1100`, so a DLL's
+  sibling dependencies — `cublasLt64_12.dll` beside `cublas64_12.dll` — resolve from the same
+  folder).
+- The fallback paths are written into the test/example source for this machine; on another
+  machine put the DLLs on `PATH` (or edit the fallback) — there is no environment-variable lookup
+  in the code today.
 - Wheel layouts (2026-12-31): cu12 wheels put DLLs under `nvidia/cuda_runtime/bin/`,
   `nvidia/cublas/bin/`, `nvidia/cufft/bin/`, `nvidia/cuda_nvrtc/bin/`, `nvidia/cudnn/bin/`, and
   `nvidia/cuda_nvcc/bin/` + `nvidia/cuda_nvcc/nvvm/bin/`; the cu13-style wheels use
-  `nvidia/cu13/bin/x86_64/`. Set the env var to the folder that actually contains the DLL.
-- No DLL is copied into the repository.
+  `nvidia/cu13/bin/x86_64/`.
+- No DLL is copied into the repository (`cuda-libs\` lives outside it, like `reference\`).
 
 ## Fixtures
 
+`cuda/fixtures/` holds the PTX sources the tests embed as string constants (the tests do not read
+files, so a test has no filesystem dependency):
+
 | Fixture | Origin | License | Used by |
 |---|---|---|---|
-| `cuda/fixtures/add.ptx` | rust-cuda `crates/cust/resources/add.ptx` verbatim (`sum(x, y, out, count)`; PTX 3.2, `sm_20`). **Verified: JITs, launches and matches on driver 582.66** ([probe](reference/probes/2026-12-31-ptx-jit-launch.md)) | MIT OR Apache-2.0 (rust-cuda) | M1 launch, stream, event, memory tests |
-| `cuda/fixtures/sum_sm61.ptx` | same kernel re-targeted: `.version 6.1`, `.target sm_61` (verified by the same probe) | MIT OR Apache-2.0 (rust-cuda) | M1 hand-written reference fixture |
-| `cuda/fixtures/add.cubin` | rust-cuda `crates/cust/resources/add.cubin`. **Verified: returns `209` (`NO_BINARY_FOR_GPU`) on the GTX 1060** — it is an older-architecture binary, not `sm_61`; kept only as a negative-test fixture (`from_cubin` → `Error.Cuda { code: 209 }`) | MIT OR Apache-2.0 | M1 cubin error-path test |
-| `cuda/fixtures/add_sm61.cubin` | built from `add.cu` with `ptxas` 12.9 (`nvidia-cuda-nvcc-cu12`, `--gpu-name sm_61`) | this repo (kernel from rust-cuda) | M1 cubin-load success test (built in M1, SHA recorded) |
-| `cuda/fixtures/vec_add.cu` | written for this repo (`__global__ void vadd(...)`) | this repo | M3 NVRTC tests |
-| `cuda/fixtures/struct_arg.ptx` | written for this repo — kernel taking a packed `@repr(C)` struct parameter by value | this repo | `KernelParams.push<T>` for structs |
+| `cuda/fixtures/add.ptx` | rust-cuda `crates/cust/resources/add.ptx` verbatim (`sum(x, y, out, count)`; PTX 3.2, `sm_20`). **Verified: JITs, launches and matches on driver 582.66** ([probe](reference/probes/2026-12-31-ptx-jit-launch.md)) | MIT OR Apache-2.0 (rust-cuda) | M1 launch, stream, event, memory tests, `examples/add_kernel` (uses the `sm_61` text) |
+| `cuda/fixtures/sum_sm61.ptx` | the same kernel re-targeted: `.version 6.1`, `.target sm_61` | MIT OR Apache-2.0 (rust-cuda) | M1 tests (`SUM_PTX`), `examples/add_kernel` |
+| `cuda/fixtures/tex_fetch_sm61.ptx` | written for this repo from NVRTC 12.9 output for `tex1Dfetch<float>(t, i)` (`tex.1d.v4.f32.s32`), `.version 8.8` / `sm_61` | this repo | `M2: a kernel fetches a texture object…` |
+| `cuda/fixtures/surf_rw_sm61.ptx` | written for this repo from NVRTC 12.9 output for `surf2Dwrite` / `surf2Dread` (`sust`/`suld`), `.version 8.8` / `sm_61` | this repo | `M2: a kernel writes and reads a surface object…` |
 
 - `cuda/fixtures/README.md` lists each file with its SHA-256 and where it came from.
-- Fixtures are read with `std.sys.Fs.read` (bytes) or `std.sys.Fs.read_text`; package `test_caps`
-  include `.Fs`.
+- CUDA C sources are inline in the tests that compile them (NVRTC `VADD_CU` in `cuda.nvrtc`,
+  NVVM IR `DSCALE_IR` in `cuda.nvvm`); there are no `.cu`/`.cubin` files on disk.
+- `add_sm61.cubin` (PTX → cubin with `ptxas`) is **not built yet**: `ptxas.exe` 12.9 is extracted
+  at `cuda-libs\ptxas-12.9\ptxas.exe` (from `nvidia-cuda-nvcc-cu12` 12.9.86), which closes the
+  tooling gap, but no test calls it.
 
 ## GPU hygiene
 
@@ -93,26 +99,34 @@ test "device name is reported" {
 - Integer-valued `f32` arrays (`x[i] = (i % 17).to_f32()`) compare **exactly** in the `sum` test.
 - Randomized data uses a fixed LCG written in the test (no RNG dependency); the CPU reference is
   computed in the same test.
-- BLAS/convolution results compare with an absolute + relative epsilon chosen from the operation
-  (`1e-5` for f32 gemm on 64×64).
+- BLAS/FFT results compare against a CPU reference computed in f64 in the same test: 64×64 f32
+  gemm within 1e-4 (alpha=1, beta=0; integer inputs) and 1e-3 with beta=2, 16×16 f64 gemm within
+  1e-9, strided-batched within 1e-4, cuFFT C2C f32 within 1e-3, Z2Z f64 within 1e-9, R2C/C2R
+  within 1e-2.
 - Timing assertions only check invariants (`elapsed >= 0.0`, event states), not wall-clock numbers.
 
 ## Compile-time checks (`linear` leaks)
 
-Two behaviours must fail to compile, and are checked manually (or by a scripted
-`blood check` on a fixture package) until Blood has a compile-fail harness:
+Blood refuses these at `blood check` time (both observed while building this repo — no compile-fail
+harness exists, so they are recorded here rather than tested):
 
-1. a `DeviceBuffer` that is never `free`d (`linear_not_consumed`);
-2. a `Context` closed twice.
+1. a `DeviceBuffer` / `Graph` / `KernelParams` / `ExternalMemory` / `Semaphore` / `Program` that is
+   never consumed → `linear_not_consumed` ("a `linear` value must be consumed exactly once");
+2. an `@export` / `@c_fn` that `needs` a service other than an `extern service`
+   (`extern_signature`: "exported functions may only need `extern service` host services") —
+   `cuda.stream.stream_callback` does `provide { std.Unsafe }` inside its body instead.
 
-Record the diagnostic code in `docs/reference/compile-fail.md` when first observed.
+`blood lint` also rejects `@derive(Copy)` structs over 64 bytes (`large_copy_struct`) and asks for
+`@derive(Copy)` on structs of ≤64 copyable bytes (`unmarked_copy`) — `KernelNodeParams` (72 B) is
+move-only, `FftSymbols` (64 B) is `Copy`.
 
 ## Running
 
 ```sh
-blood test                       # whole workspace (T0 + T1/T2 available on this machine)
+blood test                       # whole workspace (61 tests: T0 + T1/T2 on this machine)
 blood test -k 'sum' cuda         # one test by name
-blood test cuda/fixtures_tests.blood
+blood test cuda.blas             # one package
+blood run add_kernel.main        # an example (see examples/README.md)
 blood check
 blood lint                       # finish gate (PowerShell 5.1 has no &&)
 ```

@@ -1,0 +1,39 @@
+/// `ptx_lex` — tokenize a small PTX module with `cuda.ptx.tokenize` (pure Blood: no DLL, no GPU)
+/// and report the token count and the first token's kind.
+///
+/// Run from the workspace root: `blood run ptx_lex.main`
+namespace ptx_lex;
+
+priv const SAMPLE: str = """
+.version 6.1
+.target sm_61
+.address_size 64
+
+.visible .entry add(.param .u64 a, .param .u64 b)
+{
+    .reg .f32 %f<3>;
+    ld.param.u64 %rd1, [a];
+    add.f32 %f1, %f1, %f2;
+    ret;
+}
+"""
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    let bytes: Vec<u8> = std.bytes.of_str(SAMPLE)
+    let toks = cuda.ptx.tokenize(bytes.view_of()) catch { e => {
+        std.sys.Stdio.write_out("ptx_lex: lex error at byte ${e.at}: ${e.msg}\n")?
+        return
+    } }
+    // directives (.version, .target, .address_size, .visible, .entry) and instructions (ld, add,
+    // ret) are classified; the first token of a PTX module is the `.version` directive.
+    let directives: u64 = 0u64
+    let instructions: u64 = 0u64
+    for t in toks.view_of() {
+        match t.kind {
+            .Directive => { directives += 1u64 },
+            .Instruction => { instructions += 1u64 },
+            _ => (),
+        }
+    }
+    std.sys.Stdio.write_out("ptx_lex: ${toks.len()} tokens, ${directives} directives, ${instructions} instructions, first kind ${toks[0].kind} -- OK\n")?
+}

@@ -6,13 +6,13 @@ Repo guide for anyone (human or agent) making changes here. Read the docs before
 
 Blood-language rewrite of the rust-cuda ecosystem: a user-mode CUDA driver API wrapper (`cuda`)
 plus runtime, cuBLAS, cuDNN, PTX/NVRTC/NVVM/nvPTXCompiler and OptiX host bindings. **M0 ✅ M1 core
-✅ M2 ✅ M3 ✅ M4 ✅ M5 ✅ M6 ✅ M8 ✅ (2026-12-31): `cuda` + `cuda.runtime` + `cuda.blas` +
-`cuda.fft` + `cuda.nvvm` + `cuda.ptx` + `cuda.nvrtc` — 7 packages, ≈10,000 lines, 61 live tests
-green on the GTX 1060 (cuda 23, cuda.ptx 15, cuda.nvrtc 4, cuda.runtime 4, cuda.blas 6,
-cuda.fft 5, cuda.nvvm 4), `blood check` clean, `blood lint` 0 findings. Next: M7 `cuda.cudnn`
-(Pascal gap recorded) → M9 `cuda.optix` → M10 docs/examples/parity.** Current plan:
-`docs/milestones.md`; as-built deltas: `docs/milestones.md` § M1/M3/M2/M4/M5/M6/M8 as-built
-notes.
+✅ M2 ✅ M3 ✅ M4 ✅ M5 ✅ M6 ✅ M8 ✅ M10 ✅ (2026-12-31): `cuda` + `cuda.runtime` + `cuda.blas` +
+`cuda.fft` + `cuda.nvvm` + `cuda.ptx` + `cuda.nvrtc` + `examples/*` (6 programs) — 7 packages,
+≈10,600 lines, 61 live tests green on the GTX 1060 (cuda 23, cuda.ptx 15, cuda.nvrtc 4,
+cuda.runtime 4, cuda.blas 6, cuda.fft 5, cuda.nvvm 4), `blood check` clean, `blood lint` 0
+findings. Next: M7 `cuda.cudnn` (Pascal gap recorded) → M9 `cuda.optix`.** Current plan:
+`docs/milestones.md`; parity evidence: `docs/parity.md`; as-built deltas: `docs/milestones.md`
+§ M1/M3/M2/M4/M5/M6/M8/M10 as-built notes.
 
 ## Read first
 

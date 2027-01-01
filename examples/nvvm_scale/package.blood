@@ -1,0 +1,9 @@
+/// `nvvm_scale` — Blood CUDA example (run: `blood run nvvm_scale.main` from the workspace root).
+Package {
+    name: "nvvm_scale"
+    entry: "nvvm_scale.main"
+    deps: [Dep { name: "cuda", allow_ffi: true }, Dep { name: "cuda.nvvm", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["@indirect", "LoadLibraryExA", "GetProcAddress", "FreeLibrary"]
+    }
+}

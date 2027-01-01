@@ -1,0 +1,9 @@
+/// `add_kernel` — Blood CUDA example (run: `blood run add_kernel.main` from the workspace root).
+Package {
+    name: "add_kernel"
+    entry: "add_kernel.main"
+    deps: [Dep { name: "cuda", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["@indirect", "LoadLibraryExA", "GetProcAddress", "FreeLibrary"]
+    }
+}

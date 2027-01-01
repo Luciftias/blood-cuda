@@ -1,0 +1,9 @@
+/// `nvrtc_add` — Blood CUDA example (run: `blood run nvrtc_add.main` from the workspace root).
+Package {
+    name: "nvrtc_add"
+    entry: "nvrtc_add.main"
+    deps: [Dep { name: "cuda", allow_ffi: true }, Dep { name: "cuda.nvrtc", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["@indirect", "LoadLibraryExA", "GetProcAddress", "FreeLibrary"]
+    }
+}

@@ -1,0 +1,103 @@
+/// `gemm` — cuBLAS 12.9 `gemm` (C = A·B, 64×64 f32, column-major) checked against a CPU
+/// reference, with buffers from the `cuda` driver package.
+///
+/// Run from the workspace root: `blood run gemm.main`
+namespace gemm;
+
+/// `BlasLib.open()` (PATH search), falling back to the CUDA 12.9 cuBLAS wheel folder.
+priv fn open_blas() -> cuda.blas.BlasLib needs { cuda.blas.WinKernel } fails { cuda.blas.BlasError } {
+    cuda.blas.BlasLib.open() catch { _ => {
+        cuda.blas.BlasLib.open_path(c"C:\cuda-libs\\cublas-12.9\\cublas64_12.dll")?
+    } }
+}
+
+/// Destroys the cuBLAS context without failing (swallows the status): for `defer`.
+priv fn close_ctx(l: cuda.blas.BlasLib, move c: cuda.blas.BlasContext) needs { cuda.blas.BlasCall } {
+    let ignored = cuda.blas.BlasContext.destroy(l, move c) catch { e => { let _ = e } }
+    let _ = ignored
+}
+
+/// Runs the gemm; the result is the max |C − A·B| over 64×64, or −1.0 when cuBLAS refuses.
+priv fn run(l: cuda.blas.BlasLib, c: cuda.blas.BlasContext)
+    -> f64 needs { std.Unsafe, cuda.blas.BlasCall, cuda.sys.WinKernel, cuda.sys.CuCall } fails { cuda.error.Error } {
+    let d = cuda.sys.Driver.open()?
+    defer cuda.sys.Driver.close(move d)
+    cuda.init(d)?
+    let dev = cuda.device.Device.get(d, 0u64)?
+    let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+    let pref = cuda.context.PrimaryCtx.context(pctx)
+    defer cuda.context.PrimaryCtx.release(d, move pctx)?
+    cuda.context.Context.set_current(d, pref)?
+
+    let n: u64 = 64u64
+    let nn: u64 = n * n
+    // column-major inputs: a[i + j*n] = (5i + 3j) % 7, b[i + j*n] = (2i + 11j) % 5 (exact integers)
+    let av: Vec<f32> = Vec.with_capacity(nn)
+    let bv: Vec<f32> = Vec.with_capacity(nn)
+    for j in 0..n {
+        for i in 0..n {
+            av.push(((i * 5u64 + j * 3u64) % 7u64).to_f32())
+            bv.push(((i * 2u64 + j * 11u64) % 5u64).to_f32())
+        }
+    }
+    let da = cuda.memory.DeviceBuffer.zeroed<f32>(d, nn)?
+    defer cuda.memory.DeviceBuffer.free(d, move da)?
+    let db = cuda.memory.DeviceBuffer.zeroed<f32>(d, nn)?
+    defer cuda.memory.DeviceBuffer.free(d, move db)?
+    let dc = cuda.memory.DeviceBuffer.zeroed<f32>(d, nn)?
+    defer cuda.memory.DeviceBuffer.free(d, move dc)?
+    cuda.memory.copy_htod_f32(d, da.ptr(), av.view_of())?
+    cuda.memory.copy_htod_f32(d, db.ptr(), bv.view_of())?
+
+    let g = cuda.blas.gemm<f32>(l, c, cuda.blas.CUBLAS_OP_N, cuda.blas.CUBLAS_OP_N, n, n, n,
+        1.0f32, da.ptr(), n, db.ptr(), n, 0.0f32, dc.ptr(), n) catch { e => { let _ = e; return -1.0f64 } }
+    let _ = g
+    cuda.context.Context.synchronize(d)?
+
+    let got: Vec<f32> = Vec.filled(nn, 0.0f32)
+    cuda.memory.copy_dtoh_f32(d, dc.ptr(), mut got.items.slice_mut(0u64, nn))?
+    let maxd: f64 = 0.0f64
+    for j in 0..n {
+        for i in 0..n {
+            let s: f64 = 0.0f64
+            for kk in 0..n {
+                s += av[i + kk * n].to_f64() * bv[kk + j * n].to_f64()
+            }
+            let diff: f64 = got[i + j * n].to_f64() - s
+            let ad: f64 = if diff < 0.0f64 { -diff } else { diff }
+            if ad > maxd { maxd = ad }
+        }
+    }
+    maxd
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    provide {
+        std.Unsafe,
+        cuda.blas.WinKernel, cuda.blas.BlasCall,
+        cuda.sys.WinKernel, cuda.sys.CuCall,
+    } {
+        let l = open_blas() catch { e => {
+            std.sys.Stdio.write_out("gemm: skipped (${e})\n")?
+            return
+        } }
+        defer cuda.blas.BlasLib.close(move l)
+        let c = cuda.blas.BlasContext.create(l) catch { e => {
+            std.sys.Stdio.write_out("gemm: cublasCreate failed (${e})\n")?
+            return
+        } }
+        defer close_ctx(l, move c)
+
+        let err = run(l, c) catch { e => {
+            std.sys.Stdio.write_out("gemm: run failed (${e})\n")?
+            return
+        } }
+        if err < 0.0f64 {
+            std.sys.Stdio.write_out("gemm: cuBLAS gemm was refused\n")?
+        } else if err <= 1e-4f64 {
+            std.sys.Stdio.write_out("gemm: 64x64 f32 cuBLAS gemm vs CPU reference, max |diff| = ${err} -- OK\n")?
+        } else {
+            std.sys.Stdio.write_out("gemm: max |diff| = ${err} (expected <= 1e-4)\n")?
+        }
+    }
+}

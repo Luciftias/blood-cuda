@@ -1,0 +1,118 @@
+/// `nvvm_scale` — libNVVM 12.9 compiles hand-written NVVM IR 2.0 (`dscale`: `out[i] = 2·x[i]`)
+/// to PTX for `compute_61`, and the `cuda` driver layer launches it on the GTX 1060.
+///
+/// Run from the workspace root: `blood run nvvm_scale.main`
+namespace nvvm_scale;
+
+/// NVVM IR 2.0: `!nvvmir.version` = 2.0 / dbg 3.2 and the kernel annotation that makes libNVVM
+/// emit `.visible .entry` (without it the function is a plain `.func`).
+priv const DSCALE_IR: str = """
+target datalayout = "e-p:64:64:64-i1:8:8-i8:8:8-i16:16:16-i32:32:32-i64:64:64-f32:32:32-f64:64:64-v16:16:16-v32:32:32-v64:64:64-v128:128:128-n16:32:64"
+target triple = "nvptx64-nvidia-cuda"
+
+define void @dscale(float* %x, float* %out, i32 %n) {
+entry:
+  %tid = call i32 @llvm.nvvm.read.ptx.sreg.tid.x()
+  %inb = icmp slt i32 %tid, %n
+  br i1 %inb, label %body, label %done
+body:
+  %p = getelementptr float, float* %x, i32 %tid
+  %v = load float, float* %p
+  %r = fmul float %v, 2.0
+  %q = getelementptr float, float* %out, i32 %tid
+  store float %r, float* %q
+  br label %done
+done:
+  ret void
+}
+
+declare i32 @llvm.nvvm.read.ptx.sreg.tid.x()
+
+!nvvmir.version = !{!0}
+!0 = !{i32 2, i32 0, i32 3, i32 2}
+!nvvm.annotations = !{!1}
+!1 = !{void (float*, float*, i32)* @dscale, !"kernel", i32 1}
+"""
+
+/// `NvvmLib.open()` (PATH search), falling back to the CUDA 12.9 nvcc wheel folder.
+priv fn open_nvvm() -> cuda.nvvm.NvvmLib needs { cuda.nvvm.WinKernel } fails { cuda.nvvm.NvvmError } {
+    cuda.nvvm.NvvmLib.open() catch { _ => {
+        cuda.nvvm.NvvmLib.open_path(c"C:\cuda-libs\\nvvm-12.9\\nvvm64_40_0.dll")?
+    } }
+}
+
+/// Launches `dscale` from the compiled PTX; the result is the number of mismatching elements.
+priv fn run(ptx: str) -> u64 needs { std.Unsafe, cuda.sys.WinKernel, cuda.sys.CuCall } fails { cuda.error.Error } {
+    let d = cuda.sys.Driver.open()?
+    defer cuda.sys.Driver.close(move d)
+    cuda.init(d)?
+    let dev = cuda.device.Device.get(d, 0u64)?
+    let pctx = cuda.context.PrimaryCtx.retain(d, dev)?
+    let pref = cuda.context.PrimaryCtx.context(pctx)
+    defer cuda.context.PrimaryCtx.release(d, move pctx)?
+    cuda.context.Context.set_current(d, pref)?
+
+    let m = cuda.module.Module.from_ptx(d, ptx)?
+    defer cuda.module.Module.unload(d, move m)?
+    let f = cuda.module.Module.function(d, m, c"dscale")?
+
+    let n: u64 = 8u64
+    let xs: Vec<f32> = Vec.with_capacity(n)
+    for i in 0..n { xs.push((i % 5u64).to_f32() - 1.5f32) }
+    let bx = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+    defer cuda.memory.DeviceBuffer.free(d, move bx)?
+    let bo = cuda.memory.DeviceBuffer.zeroed<f32>(d, n)?
+    defer cuda.memory.DeviceBuffer.free(d, move bo)?
+    cuda.memory.copy_htod_f32(d, bx.ptr(), xs.view_of())?
+
+    let params = cuda.function.KernelParams.new(d)?
+    defer cuda.function.KernelParams.close(d, move params)?
+    cuda.function.KernelParams.push_device_ptr(mut params, bx.ptr())?
+    cuda.function.KernelParams.push_device_ptr(mut params, bo.ptr())?
+    cuda.function.KernelParams.push_u32(mut params, n.to_u32())?
+
+    cuda.function.Function.launch(d, f, cuda.function.Grid.x(1u32), cuda.function.Block.x(8u32),
+        0u32, .None, params)?
+    cuda.context.Context.synchronize(d)?
+
+    let got: Vec<f32> = Vec.filled(n, 0.0f32)
+    cuda.memory.copy_dtoh_f32(d, bo.ptr(), mut got.items.slice_mut(0u64, n))?
+    let bad: u64 = 0u64
+    for i in 0..n {
+        if got[i] != 2.0f32 * xs[i] { bad += 1u64 }
+    }
+    bad
+}
+
+pub fn main() needs { std.sys.Stdio } fails { std.sys.IoError } {
+    provide {
+        std.Unsafe,
+        cuda.nvvm.WinKernel, cuda.nvvm.NvvmCall,
+        cuda.sys.WinKernel, cuda.sys.CuCall,
+    } {
+        let l = open_nvvm() catch { e => {
+            std.sys.Stdio.write_out("nvvm_scale: skipped (${e})\n")?
+            return
+        } }
+        defer cuda.nvvm.NvvmLib.close(move l)
+
+        let v = cuda.nvvm.NvvmLib.version(l) catch { e => {
+            std.sys.Stdio.write_out("nvvm_scale: version failed (${e})\n")?
+            return
+        } }
+        let opts: Vec<std.ffi.CStr> = [c"-opt=3", c"-arch=compute_61"]
+        let ptx = cuda.nvvm.NvvmLib.compile_to_ptx(l, DSCALE_IR, c"dscale.ll", opts.view_of()) catch { e => {
+            std.sys.Stdio.write_out("nvvm_scale: compile failed (${e})\n")?
+            return
+        } }
+        let bad = run(ptx) catch { e => {
+            std.sys.Stdio.write_out("nvvm_scale: launch failed (${e})\n")?
+            return
+        } }
+        if bad == 0u64 {
+            std.sys.Stdio.write_out("nvvm_scale: NVVM ${v.major}.${v.minor} compiled dscale -> PTX (sm_61), 8 elements -- OK\n")?
+        } else {
+            std.sys.Stdio.write_out("nvvm_scale: ${bad} mismatches\n")?
+        }
+    }
+}

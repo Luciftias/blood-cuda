@@ -74,6 +74,7 @@ A Blood workspace (`workspace.blood`) with one directory per package, each ownin
 | `cuda.optix/` | `cuda.optix` | `"@indirect"`, loader symbols | `cuda` |
 | `cuda.fft/` | `cuda.fft` *(optional)* | `"@indirect"`, `"LoadLibraryExA"`, `"GetProcAddress"`, `"FreeLibrary"` | `cuda` |
 | ~~`cuda.nvptx/`~~ | deferred | — | nvPTXCompiler has no Windows DLL ([ADR 0007](decisions/0007-pascal-library-baseline.md)) |
+| `examples/*` | `add_kernel`, `nvrtc_add`, `gemm`, `fft`, `nvvm_scale`, `ptx_lex` (each with `entry`, deps, `ffi` loader symbols) | — | see [parity.md](parity.md) §7 |
 
 Notes:
 

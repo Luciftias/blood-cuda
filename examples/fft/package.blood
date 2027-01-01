@@ -1,0 +1,9 @@
+/// `fft` — Blood CUDA example (run: `blood run fft.main` from the workspace root).
+Package {
+    name: "fft"
+    entry: "fft.main"
+    deps: [Dep { name: "cuda", allow_ffi: true }, Dep { name: "cuda.fft", allow_ffi: true }]
+    ffi: Ffi {
+        symbols: ["@indirect", "LoadLibraryExA", "GetProcAddress", "FreeLibrary"]
+    }
+}

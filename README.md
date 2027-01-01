@@ -5,9 +5,9 @@ A from-scratch rewrite of the [rust-cuda](https://github.com/Rust-GPU/rust-cuda)
 PTX/NVRTC/NVVM tooling and OptiX host bindings — with **no C sources, no bindgen and no CUDA
 Toolkit required to build**.
 
-> **Status: M0 ✅ M1 core ✅ M2 ✅ M3 ✅ M4 ✅ M5 ✅ M6 ✅ M8 ✅ (2026-12-31).** Seven packages,
-> ≈10,000 lines of Blood, **61 live tests green on the GTX 1060**, `blood check` clean, `blood lint`
-> 0 findings:
+> **Status: M0 ✅ M1 core ✅ M2 ✅ M3 ✅ M4 ✅ M5 ✅ M6 ✅ M8 ✅ M10 ✅ (2026-12-31).** Seven
+> packages + six examples, ≈10,600 lines of Blood, **61 live tests green on the GTX 1060**, six
+> runnable examples, `blood check` clean, `blood lint` 0 findings:
 > - `cuda/` — driver loader, generated `@indirect` symbol table (131 symbols / 155 ops), error/`CuResult` mapping, device,
 >   context + primary context (+ legacy `cuCtxCreate_v2`), module, function launch (`KernelParams`
 >   pinned arena with a `void**` table), stream (+ sync-policy attribute, write/wait value32,
@@ -33,9 +33,10 @@ Toolkit required to build**.
 >   through `cuda` (`vadd` kernel end-to-end on the GTX 1060).
 >
 > Next: M7 `cuda.cudnn` (cuDNN 9.x — 666 MiB wheel; Pascal gap recorded: CC 7.5+) → M9
-> `cuda.optix` → M10 docs/examples/parity. See
-> [docs/milestones.md](docs/milestones.md) (as-built notes for M1, M3, M2, M4, M5, M6 and M8) and
-> [docs/api-surface.md](docs/api-surface.md).
+> `cuda.optix`. Parity evidence: [docs/parity.md](docs/parity.md); examples:
+> [examples/README.md](examples/README.md). See
+> [docs/milestones.md](docs/milestones.md) (as-built notes for M1, M3, M2, M4, M5, M6, M8 and M10)
+> and [docs/api-surface.md](docs/api-surface.md).
 
 ## What this is (and is not)
 
@@ -81,25 +82,41 @@ wrappers. It means:
 - the build works with only the display driver installed;
 - a symbol that a driver does not export fails with a named error instead of a load-time crash.
 
-## Planned workspace
+## Workspace
 
 | Package | Role | Upstream reference |
 |---|---|---|
 | `cuda` | CUDA Driver API: sys layer, error, driver handle, device, context, module, function, stream, event, memory, link, graph, texture/surface, external memory | `cust` + `cust_raw` (driver) |
 | `cuda.runtime` | CUDA Runtime API bindings (`cudart64_12.dll`) | `cust_raw` runtime feature |
 | `cuda.blas` | cuBLAS wrapper (`cublas64_12.dll`): handle/stream, `BlasDatatype` trait, generic `gemm`/`gemm_strided_batched`/`dot`/`axpy`/`nrm2`/`iamax`/`scal` (f32/f64); `cublasLt` not wrapped yet | `blastoff` + `cust_raw` cublas/cublasLt/Xt |
-| `cuda.cudnn` | cuDNN bindings and safe wrapper (`cudnn64_9.dll`) — current cuDNN 9.x needs CC 7.5+; Pascal gap documented | `cudnn` + `cudnn-sys` |
-| `cuda.ptx` | PTX lexer / parser / types — pure Blood, no DLL | `ptx` |
+| `cuda.cudnn` | cuDNN bindings and safe wrapper (`cudnn64_9.dll`) — current cuDNN 9.x needs CC 7.5+; Pascal gap documented; **not started (M7)** | `cudnn` + `cudnn-sys` |
+| `cuda.ptx` | PTX lexer / keyword tables — pure Blood, no DLL (parser not ported) | `ptx` |
 | `cuda.nvrtc` | NVRTC wrapper (`nvrtc64_120_0.dll`) — runtime compilation of CUDA C (replaces device-side Rust kernels) | *(new, no upstream)* |
 | `cuda.nvvm` | libNVVM wrapper (`nvvm64_40_0.dll`): `NvvmLib`/`Program`, `compile_to_ptx`, `nvvmVersion` 2.0 — NVVM IR 2.0 → PTX (`sm_61`) launched through `cuda` | `nvvm` |
-| `cuda.optix` | OptiX 7.x/8.x host-side bindings (`nvoptix_7_host.dll`) | `optix-sys` + `optix` |
+| `cuda.optix` | OptiX 7.x/8.x host-side bindings (`nvoptix_7_host.dll`) — **not started (M9)** | `optix-sys` + `optix` |
 | `cuda.fft` | cuFFT wrapper (`cufft64_11.dll`): `FftLib`/`FftPlan`, 1-D `plan_1d`, `exec` (C2C/Z2Z/R2C/C2R), `set_stream` — 1-D FFTs match a naive DFT | *(new)* |
 | ~~`cuda.nvptx`~~ | **deferred** — nvPTXCompiler is a static lib on Windows (no DLL); `ptxas` 12.9 covers PTX → cubin | `ptx_compiler` |
+| `examples/*` | six runnable programs: `add_kernel`, `nvrtc_add`, `gemm`, `fft`, `nvvm_scale`, `ptx_lex` (`blood run <name>.main`) | — |
 
 The M1 milestone is a **single `cuda` package**; the other members are added when their milestone
 starts. Not portable to Blood (device-side Rust code generation): `rustc_codegen_nvvm`, `cuda_std`,
 `cuda_std_macros`, `gpu_rand`, `optix_device`, `optix_device_macros`, `cuda_builder`.
-See [docs/porting-map.md](docs/porting-map.md) for the crate-by-crate mapping.
+See [docs/porting-map.md](docs/porting-map.md) for the crate-by-crate mapping and
+[docs/parity.md](docs/parity.md) for the item-by-item parity matrix with test evidence.
+
+## Examples
+
+```sh
+blood run add_kernel.main     # driver + PTX: out[i] = x[i] + y[i] on the GTX 1060
+blood run nvrtc_add.main      # NVRTC 12.9 compiles CUDA C at run time, cuda launches it
+blood run gemm.main           # cuBLAS 64x64 f32 gemm vs a CPU reference
+blood run fft.main            # cuFFT C2C n=16 vs a naive DFT
+blood run nvvm_scale.main     # libNVVM NVVM IR 2.0 -> PTX (sm_61) -> launch
+blood run ptx_lex.main        # cuda.ptx lexer (no DLL, no GPU)
+```
+
+Each prints one `-- OK` line with the measured numbers, or `skipped (...)` when the DLL/driver is
+missing. See [examples/README.md](examples/README.md).
 
 ## Documentation
 
@@ -107,7 +124,9 @@ See [docs/porting-map.md](docs/porting-map.md) for the crate-by-crate mapping.
 |---|---|
 | [docs/architecture.md](docs/architecture.md) | Layers, packages, the `cuda.sys` boundary, ownership model, error model, kernel launch, bets & open questions |
 | [docs/porting-map.md](docs/porting-map.md) | Every rust-cuda crate → Blood package, status, and what replaces what |
-| [docs/api-surface.md](docs/api-surface.md) | Planned public API per package (design sketch, revised after review — not yet compiled) |
+| [docs/parity.md](docs/parity.md) | Parity matrix: every rust-cuda crate / `cust` item → Blood item + the test or example that proves it; the gaps ledger |
+| [examples/](examples/README.md) | Six runnable programs (`blood run add_kernel.main`, `nvrtc_add`, `gemm`, `fft`, `nvvm_scale`, `ptx_lex`) |
+| [docs/api-surface.md](docs/api-surface.md) | Public API per package (as built) |
 | [docs/abi.md](docs/abi.md) | nvcuda.dll ABI: loader, symbol resolution, versioned names, `CUresult`, struct layouts, verified PTX JIT |
 | [docs/environment.md](docs/environment.md) | Recorded machine state, GPU probes, toolchain bootstrap on Windows, CUDA 12.9 library plan |
 | [docs/milestones.md](docs/milestones.md) | M0–M10 (MVP = M0+M1+M3), deliverables and exit criteria |
@@ -117,7 +136,7 @@ See [docs/porting-map.md](docs/porting-map.md) for the crate-by-crate mapping.
 | [docs/decisions/](docs/decisions/) | Decision records 0001–0008 (driver handle & codegen, Pascal library baseline, KernelParams, …) |
 | [docs/reference/](docs/reference/) | Generated data + probe logs: driver exports, cust symbol set, `CUresult` codes, `probes/` |
 
-## Quickstart (toolchain, not yet exercised)
+## Quickstart (toolchain; used on the dev machine — see docs/environment.md)
 
 ```powershell
 # 1. LLVM: clang + lld-link (Blood's Windows linker needs both)
